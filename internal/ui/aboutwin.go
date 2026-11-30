@@ -66,11 +66,26 @@ func (a *App) openAbout() {
 	_ = layout.SetSpacing(6)
 	_ = dlg.SetLayout(layout)
 
-	title, _ := walk.NewLabel(dlg)
+	if icon, err := walk.NewIconFromResourceId(2); err == nil {
+		_ = dlg.SetIcon(icon)
+	}
+	head, _ := walk.NewComposite(dlg)
+	hl := walk.NewHBoxLayout()
+	_ = hl.SetMargins(walk.Margins{})
+	_ = hl.SetSpacing(10)
+	_ = head.SetLayout(hl)
+	if big, err := walk.NewIconFromResourceIdWithSize(2, walk.Size{Width: 48, Height: 48}); err == nil {
+		if iv, err := walk.NewImageView(head); err == nil {
+			_ = iv.SetImage(big)
+			_ = iv.SetMinMaxSize(walk.Size{Width: 48, Height: 48}, walk.Size{Width: 48, Height: 48})
+		}
+	}
+	title, _ := walk.NewLabel(head)
 	_ = title.SetText(aboutName)
 	if f, err := walk.NewFont("Microsoft YaHei UI", 16, walk.FontBold); err == nil {
 		title.SetFont(f)
 	}
+	_, _ = walk.NewHSpacer(head)
 
 	grid, _ := walk.NewComposite(dlg)
 	gl := walk.NewGridLayout()
