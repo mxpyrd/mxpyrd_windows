@@ -74,12 +74,6 @@ func (a *App) openAbout() {
 	_ = hl.SetMargins(walk.Margins{})
 	_ = hl.SetSpacing(10)
 	_ = head.SetLayout(hl)
-	if big, err := walk.NewIconFromResourceIdWithSize(2, walk.Size{Width: 48, Height: 48}); err == nil {
-		if iv, err := walk.NewImageView(head); err == nil {
-			_ = iv.SetImage(big)
-			_ = iv.SetMinMaxSize(walk.Size{Width: 48, Height: 48}, walk.Size{Width: 48, Height: 48})
-		}
-	}
 	title, _ := walk.NewLabel(head)
 	_ = title.SetText(aboutName)
 	if f, err := walk.NewFont("Microsoft YaHei UI", 16, walk.FontBold); err == nil {
