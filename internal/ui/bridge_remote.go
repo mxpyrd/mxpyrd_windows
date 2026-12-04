@@ -72,30 +72,44 @@ func colorState(text string, c walk.Color) string {
 	return "idle"
 }
 
-// buttons lists the tab's toolbar in the order of the walk toolbar.
-func (t *remoteTab) buttons() []struct {
+// remoteBtn is one button of the Wails toolbar. show: 0 = the walk
+// button's own visibility, 1 = always shown, 2 = hidden.
+type remoteBtn struct {
 	id   string
 	btn  *walk.PushButton
 	menu bool
-} {
-	return []struct {
-		id   string
-		btn  *walk.PushButton
-		menu bool
-	}{
-		{"quality", t.qualityBtn, true},
-		{"res", t.resBtn, true},
-		{"fps", t.fpsBtn, true},
-		{"kbps", t.kbpsBtn, true},
-		{"audio", t.audioBtn, false},
-		{"color", t.colorBtn, false},
-		{"privacy", t.privacyBtn, true},
-		{"rec", t.recBtn, false},
-		{"monitor", t.monitorBtn, false},
-		{"sas", t.sasBtn, false},
-		{"lock", t.lockBtn, false},
-		{"full", t.fullBtn, false},
-		{"disconnect", t.disconnectBtn, false},
+	show int
+}
+
+// buttons lists the tab's toolbar for the Wails page. v2.1: the walk
+// fallback window folds the picture settings into 「画面 ▼」 and hides their
+// buttons (v1.30); the Wails toolbar has room, so it keeps every button and
+// only follows the host: 锁屏 when it is offered, and for a phone host
+// 返回 / 主页 / 最近任务 instead of Ctrl+Alt+Del and 锁屏.
+func (t *remoteTab) buttons() []remoteBtn {
+	vis := func(v bool) int {
+		if v {
+			return 1
+		}
+		return 2
+	}
+	return []remoteBtn{
+		{"quality", t.qualityBtn, true, 1},
+		{"res", t.resBtn, true, 1},
+		{"fps", t.fpsBtn, true, 1},
+		{"kbps", t.kbpsBtn, true, 1},
+		{"audio", t.audioBtn, false, 0},
+		{"color", t.colorBtn, false, 1},
+		{"privacy", t.privacyBtn, true, 0},
+		{"rec", t.recBtn, false, 0},
+		{"monitor", t.monitorBtn, false, 1},
+		{"sas", t.sasBtn, false, vis(!t.isMobile)},
+		{"lock", t.lockBtn, false, vis(t.lockAvail && !t.isMobile)},
+		{"back", t.backBtn, false, vis(t.isMobile)},
+		{"home", t.homeBtn, false, vis(t.isMobile)},
+		{"recent", t.recentBtn, false, vis(t.isMobile)},
+		{"full", t.fullBtn, false, 0},
+		{"disconnect", t.disconnectBtn, false, 0},
 	}
 }
 
@@ -134,7 +148,7 @@ func (a *App) UIRemoteState() (UIRemoteState, error) {
 			text := b.btn.Text()
 			st.Buttons = append(st.Buttons, UIRemoteButton{
 				ID: b.id, Text: strings.TrimSuffix(text, " ▼"), Tip: b.btn.ToolTipText(),
-				Enabled: b.btn.Enabled(), Visible: styleVisible(b.btn.Handle()), Menu: b.menu || strings.HasSuffix(text, "▼"),
+				Enabled: b.btn.Enabled(), Visible: b.show == 1 || (b.show == 0 && styleVisible(b.btn.Handle())), Menu: b.menu || strings.HasSuffix(text, "▼"),
 				On: strings.HasSuffix(text, "：开") || strings.Contains(text, "录屏中"),
 			})
 		}

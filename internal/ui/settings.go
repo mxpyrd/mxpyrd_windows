@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lxn/walk"
-	"github.com/lxn/win"
 
 	"mxpyrd/internal/hostnet"
 	"mxpyrd/internal/platform"
@@ -335,7 +334,10 @@ func (a *App) openSettings() {
 	if a.fixedPwd {
 		_ = f.pwd.SetText(a.hostPwd)
 	}
+	f.pwd.SetPasswordMode(true)
 	row(hc, hg, 1, "固定密码：", f.pwd, 1)
+	pwdEye := newEyeButton(hc, false, func(show bool) { setEditMasked(f.pwd, !show) })
+	_ = hg.SetRange(pwdEye, walk.Rectangle{X: 2, Y: 1, Width: 1, Height: 1})
 	refreshPwd := func() { f.pwd.SetEnabled(f.pwdMode.CurrentIndex() == 1) }
 	f.pwdMode.CurrentIndexChanged().Attach(refreshPwd)
 	refreshPwd()
@@ -396,8 +398,7 @@ func (a *App) openSettings() {
 	_ = tbl.SetMargins(walk.Margins{})
 	_ = tbl.SetSpacing(4)
 	_ = tokenBtns.SetLayout(tbl)
-	showTok, _ := walk.NewPushButton(tokenBtns)
-	showTok.SetText("显示")
+	newEyeButton(tokenBtns, false, func(show bool) { setEditMasked(f.token, !show) })
 	genTok, _ := walk.NewPushButton(tokenBtns)
 	genTok.SetText("生成")
 	genTok.SetToolTipText("生成新的随机配对凭据（对方也要改成同一个）")
@@ -412,7 +413,9 @@ func (a *App) openSettings() {
 	f.srvKey.SetPasswordMode(true)
 	_ = f.srvKey.SetText(a.net.key)
 	f.srvKey.SetMaxLength(256)
-	l5 := row(nc, ng, 5, "服务器密钥：", f.srvKey, 2)
+	l5 := row(nc, ng, 5, "服务器密钥：", f.srvKey, 1)
+	keyEye := newEyeButton(nc, false, func(show bool) { setEditMasked(f.srvKey, !show) })
+	_ = ng.SetRange(keyEye, walk.Rectangle{X: 2, Y: 5, Width: 1, Height: 1})
 	// v1.28: [network] p2p_timeout (v1.22.2) in the dialog; the side that
 	// starts the connection decides.
 	p2pSecs := int(a.net.nics.timeout / time.Second)
@@ -444,20 +447,7 @@ func (a *App) openSettings() {
 	f.p2pWait = combo(nc, p2pItems, p2pIdx)
 	f.p2pWait.SetToolTipText("用 ID 连接时最多等 P2P 穿透多久，打不通就改走服务器中转；以发起连接的一方为准。经常打不通的网络可以调短")
 	l6 := row(nc, ng, 6, "P2P 穿透最多等：", f.p2pWait, 2)
-	f.public = []walk.Widget{l1, f.server, l2, f.room, l3, f.token, tokenBtns, l4, f.stun, l5, f.srvKey, l6, f.p2pWait}
-	showTok.Clicked().Attach(func() {
-		hidden := f.token.PasswordMode()
-		f.token.SetPasswordMode(!hidden)
-		// EM_SETPASSWORDCHAR does not repaint the edit by itself; without
-		// this the text only switches when the mouse moves over it.
-		win.InvalidateRect(f.token.Handle(), nil, true)
-		win.UpdateWindow(f.token.Handle())
-		if hidden {
-			showTok.SetText("隐藏")
-		} else {
-			showTok.SetText("显示")
-		}
-	})
+	f.public = []walk.Widget{l1, f.server, l2, f.room, l3, f.token, tokenBtns, l4, f.stun, l5, f.srvKey, keyEye, l6, f.p2pWait}
 	genTok.Clicked().Attach(func() { _ = f.token.SetText(randomToken()) })
 	refreshMode := func() {
 		public := networkModes[maxInt(f.mode.CurrentIndex(), 0)].Public()

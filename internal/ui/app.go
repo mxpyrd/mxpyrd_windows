@@ -534,13 +534,15 @@ func (a *App) buildHostCard(parent walk.Container) (*walk.GroupBox, error) {
 	_ = pwdRow.SetLayout(pwdRowLayout)
 	a.pwdText, _ = walk.NewLabel(pwdRow)
 	a.pwdText.SetText("—")
-	a.pwdEyeBtn, _ = walk.NewPushButton(pwdRow)
+	// 显示 / 隐藏 sits in the button column under 复制 (same width, so
+	// the two line up); 换一个 stays on the password row.
+	a.pwdEyeBtn, _ = walk.NewPushButton(gb)
 	a.pwdEyeBtn.SetText("显示")
 	a.pwdEyeBtn.SetToolTipText("显示 / 隐藏密码")
-	_ = a.pwdEyeBtn.SetMinMaxSize(walk.Size{Width: 52}, walk.Size{Width: 64})
+	_ = a.pwdEyeBtn.SetMinMaxSize(walk.Size{Width: 72}, walk.Size{Width: 90})
 	hsp, _ := walk.NewHSpacer(pwdRow)
 	_ = pwdRowLayout.SetStretchFactor(hsp, 1)
-	a.newPwdBtn, _ = walk.NewPushButton(gb)
+	a.newPwdBtn, _ = walk.NewPushButton(pwdRow)
 	a.newPwdBtn.SetText("换一个")
 	a.newPwdBtn.SetToolTipText("重新生成随机密码；已连接的对方不受影响，新连接要用新密码")
 	_ = a.newPwdBtn.SetMinMaxSize(walk.Size{Width: 72}, walk.Size{Width: 90})
@@ -577,7 +579,7 @@ func (a *App) buildHostCard(parent walk.Container) (*walk.GroupBox, error) {
 	_ = grid.SetRange(a.copyBtn, walk.Rectangle{X: 1, Y: 1, Width: 1, Height: 1})
 	_ = grid.SetRange(pwdCaption, walk.Rectangle{X: 0, Y: 2, Width: 2, Height: 1})
 	_ = grid.SetRange(pwdRow, walk.Rectangle{X: 0, Y: 3, Width: 1, Height: 1})
-	_ = grid.SetRange(a.newPwdBtn, walk.Rectangle{X: 1, Y: 3, Width: 1, Height: 1})
+	_ = grid.SetRange(a.pwdEyeBtn, walk.Rectangle{X: 1, Y: 3, Width: 1, Height: 1})
 	_ = grid.SetRange(a.lanInfo, walk.Rectangle{X: 0, Y: 4, Width: 2, Height: 1})
 	_ = grid.SetRange(vsp, walk.Rectangle{X: 0, Y: 5, Width: 2, Height: 1})
 	_ = grid.SetRange(hostRow, walk.Rectangle{X: 0, Y: 6, Width: 2, Height: 1})
@@ -1854,29 +1856,30 @@ func (a *App) virtualDisplayMode() string {
 	return "auto"
 }
 
-// fixPwdWidth gives the password label the width of the wider of texts.
+// fixPwdWidth gives the password label one fixed width for both states
+// (shown / masked), estimated from the longest text and the label's font size. Text measurement is not used: on some systems it returned the
+// whole 4000 px bounds and made the main window extremely wide.
 func (a *App) fixPwdWidth(texts ...string) {
-	c, err := a.pwdText.CreateCanvas()
-	if err != nil {
-		return
-	}
-	defer c.Dispose()
-	w := 0
+	n := 0
 	for _, t := range texts {
-		if t == "" {
-			continue
-		}
-		r, _, err := c.MeasureTextPixels(t, a.pwdText.Font(), walk.Rectangle{Width: 4000, Height: 400}, walk.TextSingleLine)
-		if err == nil && r.Width > w {
-			w = r.Width
+		if l := len([]rune(t)); l > n {
+			n = l
 		}
 	}
-	if w <= 0 {
+	if n <= 0 {
 		return
 	}
-	w += a.pwdText.IntFrom96DPI(4)
+	if n > 32 {
+		n = 32
+	}
+	pt := 9
+	if f := a.pwdText.Font(); f != nil && f.PointSize() > 0 {
+		pt = f.PointSize()
+	}
+	// about 0.75 em per character at 96 DPI (wide letters such as W fit)
+	w := a.pwdText.IntFrom96DPI(n*pt*96*3/(72*4) + 8)
 	if w != a.pwdTextW {
 		a.pwdTextW = w
-		_ = a.pwdText.SetMinMaxSizePixels(walk.Size{Width: w}, walk.Size{Width: w})
+		_ = a.pwdText.SetMinMaxSizePixels(walk.Size{Width: w}, walk.Size{Width: w, Height: 100000})
 	}
 }

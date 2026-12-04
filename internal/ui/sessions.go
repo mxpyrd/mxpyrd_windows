@@ -435,12 +435,20 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 	tab.disconnectBtn.SetText("断开")
 	tab.disconnectBtn.Clicked().Attach(func() { m.closeTab(tab, "", colorIdle) })
 
+	// v1.30: the picture settings live in one 「画面 ▼」 menu; their old
+	// buttons stay (hidden) as the place each setting's menu is built.
+	tab.viewBtn, _ = walk.NewPushButton(toolbar)
+	tab.viewBtn.SetText("画面 ▼")
+	tab.viewBtn.SetToolTipText("画质、分辨率、帧率、码率、真彩、切换屏幕")
+	tab.viewBtn.Clicked().Attach(func() { tab.showViewMenu() })
+
 	qualityNames := []string{"流畅", "均衡", "清晰"}
 	tab.qualityBtn, _ = walk.NewPushButton(toolbar)
+	tab.qualityBtn.SetVisible(false)
 	tab.quality = 2
 	tab.updateQualityText()
-	tab.qualityBtn.Clicked().Attach(func() {
-		idx := tab.mgr.showMenu(tab.qualityBtn, qualityNames, tab.quality)
+	tab.onQuality = attachClick(tab.qualityBtn, func() {
+		idx := tab.mgr.showMenu(tab.menuAnchor(tab.qualityBtn), qualityNames, tab.quality)
 		if idx < 0 {
 			return
 		}
@@ -454,10 +462,11 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 		resNames[i] = opt.label
 	}
 	tab.resBtn, _ = walk.NewPushButton(toolbar)
+	tab.resBtn.SetVisible(false)
 	tab.resIndex = 1
 	tab.updateResText()
-	tab.resBtn.Clicked().Attach(func() {
-		idx := tab.mgr.showMenu(tab.resBtn, resNames, tab.resIndex)
+	tab.onRes = attachClick(tab.resBtn, func() {
+		idx := tab.mgr.showMenu(tab.menuAnchor(tab.resBtn), resNames, tab.resIndex)
 		if idx < 0 {
 			return
 		}
@@ -471,10 +480,11 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 		fpsNames[i] = fmt.Sprintf("%d", v)
 	}
 	tab.fpsBtn, _ = walk.NewPushButton(toolbar)
+	tab.fpsBtn.SetVisible(false)
 	tab.fps = 60
 	tab.updateFPSText()
-	tab.fpsBtn.Clicked().Attach(func() {
-		idx := tab.mgr.showMenu(tab.fpsBtn, fpsNames, tab.fps)
+	tab.onFPS = attachClick(tab.fpsBtn, func() {
+		idx := tab.mgr.showMenu(tab.menuAnchor(tab.fpsBtn), fpsNames, tab.fps)
 		if idx < 0 || idx >= len(fpsChoices) {
 			return
 		}
@@ -488,17 +498,18 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 		kbpsNames[i] = kbpsLabel(v)
 	}
 	tab.kbpsBtn, _ = walk.NewPushButton(toolbar)
+	tab.kbpsBtn.SetVisible(false)
 	tab.kbpsBtn.SetToolTipText("码率上限：自动 = 按分辨率和画质自动定，网络差时自动往下调；选一个值则不超过它（网络差时仍会往下调）。选择会记住，作为以后连接的默认值")
 	tab.maxKbps = m.defaultMaxKbps()
 	tab.updateKbpsText()
-	tab.kbpsBtn.Clicked().Attach(func() {
+	tab.onKbps = attachClick(tab.kbpsBtn, func() {
 		cur := -1
 		for i, v := range kbpsChoices {
 			if v == tab.maxKbps {
 				cur = i
 			}
 		}
-		idx := tab.mgr.showMenu(tab.kbpsBtn, kbpsNames, cur)
+		idx := tab.mgr.showMenu(tab.menuAnchor(tab.kbpsBtn), kbpsNames, cur)
 		if idx < 0 || idx >= len(kbpsChoices) {
 			return
 		}
@@ -548,10 +559,11 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 
 	// v1.25 true colour (4:4:4): on / off for this tab, remembered.
 	tab.colorBtn, _ = walk.NewPushButton(toolbar)
+	tab.colorBtn.SetVisible(false)
 	tab.trueColor = m.app.trueColor
 	tab.updateColorText()
 	tab.colorBtn.SetToolTipText("真彩：画面色度不压缩（4:4:4），彩色小字更清楚，码率约高五成到一倍。对方需 v1.25 起，且对方显卡（NVIDIA）或 H.264 软件编码支持；不支持时自动用普通模式")
-	tab.colorBtn.Clicked().Attach(func() {
+	tab.onColor = attachClick(tab.colorBtn, func() {
 		tab.trueColor = !tab.trueColor
 		tab.updateColorText()
 		m.app.trueColor = tab.trueColor
@@ -571,14 +583,23 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 	tab.monitorBtn, _ = walk.NewPushButton(toolbar)
 	tab.monitorBtn.SetText("屏幕：全部")
 	tab.monitorBtn.SetEnabled(false)
+	tab.monitorBtn.SetVisible(false)
 	tab.monitorBtn.Clicked().Attach(func() { tab.cycleMonitor() })
+
+	// v1.30: Ctrl+Alt+Del and lock live in one 「操作 ▼」 menu (hidden for a
+	// phone, which gets back / home / recents instead).
+	tab.opsBtn, _ = walk.NewPushButton(toolbar)
+	tab.opsBtn.SetText("操作 ▼")
+	tab.opsBtn.SetToolTipText("发送 Ctrl+Alt+Del、锁定对方电脑")
+	tab.opsBtn.Clicked().Attach(func() { tab.showOpsMenu() })
 
 	// Ctrl+Alt+Del cannot travel as ordinary keystrokes (Windows handles it in
 	// the kernel); the host's system service generates it on request.
 	tab.sasBtn, _ = walk.NewPushButton(toolbar)
 	tab.sasBtn.SetText("Ctrl+Alt+Del")
+	tab.sasBtn.SetVisible(false)
 	tab.sasBtn.SetToolTipText("发送 Ctrl+Alt+Del（需要对方以系统服务或临时系统服务方式运行）")
-	tab.sasBtn.Clicked().Attach(func() {
+	tab.onSAS = attachClick(tab.sasBtn, func() {
 		if client := tab.getClient(); client != nil {
 			client.SendSAS()
 			m.app.logf("已请求对方 Ctrl+Alt+Del")
@@ -591,13 +612,20 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 	tab.lockBtn.SetText("锁屏")
 	tab.lockBtn.SetToolTipText("锁定对方电脑（相当于对方按 Win+L）。需要对方 v1.21 起并允许你控制")
 	tab.lockBtn.SetVisible(false)
-	tab.lockBtn.Clicked().Attach(func() {
+	tab.onLock = attachClick(tab.lockBtn, func() {
 		if client := tab.getClient(); client != nil {
 			go client.LockScreen()
 			m.app.logf("已请求对方锁屏")
 		}
 	})
 	m.newPrivacyButton(tab, toolbar)
+
+	// v1.30 phone hosts: Android's back / home / recents, sent as the
+	// Esc / Home / Win keys the phone maps to them. Shown only when the host
+	// says it is a phone (FeatureMobile).
+	tab.backBtn = newNavButton(toolbar, "返回", "手机的返回键（也可以按 Esc 或点鼠标右键）", func() { tab.sendNavKey(0x1B, false) })
+	tab.homeBtn = newNavButton(toolbar, "主页", "回到手机桌面（也可以按 Home 键或点鼠标中键）", func() { tab.sendNavKey(0x24, true) })
+	tab.recentBtn = newNavButton(toolbar, "最近任务", "打开手机的最近任务（也可以按 Win 键）", func() { tab.sendNavKey(0x5B, true) })
 
 	tab.fullBtn, _ = walk.NewPushButton(toolbar)
 	tab.fullBtn.SetText("全屏")
@@ -870,8 +898,17 @@ type remoteTab struct {
 	rec           *sessionRecorder // UI thread only
 	trueColor     bool
 	privacyBtn    *walk.PushButton
-	lockBtn       *walk.PushButton
-	audioOn       bool
+	viewBtn       *walk.PushButton // v1.30 「画面 ▼」
+	opsBtn        *walk.PushButton // v1.30 「操作 ▼」
+	backBtn       *walk.PushButton // v1.30 phone: back
+	homeBtn       *walk.PushButton // v1.30 phone: home
+	recentBtn     *walk.PushButton // v1.30 phone: recents
+	lockAvail     bool             // host offers 锁屏 (FeatureLock)
+	isMobile      bool             // host is a phone (FeatureMobile)
+
+	onQuality, onRes, onFPS, onKbps, onColor, onSAS, onLock func()
+	lockBtn                                                 *walk.PushButton
+	audioOn                                                 bool
 	// What the status line shows, for the Wails page.
 	statusText  string
 	statusColor walk.Color
@@ -1184,6 +1221,8 @@ func (t *remoteTab) reuse(addr string) {
 	if t.lockBtn != nil {
 		t.lockBtn.SetVisible(false)
 	}
+	t.lockAvail = false
+	t.setMobile(false)
 	if t.monitorBtn != nil {
 		t.monitorBtn.SetEnabled(false)
 	}
@@ -1219,10 +1258,12 @@ func (t *remoteTab) startStats(client *session.Client) {
 							line = al + " · " + line
 						}
 					}
-					if f, ok := client.HostFeatures(); t.lockBtn != nil {
-						if show := ok && f&session.FeatureLock != 0; t.lockBtn.Visible() != show {
-							t.lockBtn.SetVisible(show)
-						}
+					if f, ok := client.HostFeatures(); ok {
+						t.lockAvail = f&session.FeatureLock != 0
+						t.setMobile(f&session.FeatureMobile != 0)
+					} else {
+						t.lockAvail = false
+						t.setMobile(false)
 					}
 					if pl, pt := t.updatePrivacy(client.PrivacyStatus()); pt != "" {
 						tip += "\n" + pt
@@ -1280,4 +1321,110 @@ func (t *remoteTab) setDialCancel(cancel context.CancelFunc) {
 	if cancel == nil && prev != nil {
 		prev()
 	}
+}
+
+// --- v1.30 toolbar menus and phone buttons ------------------------------------
+
+// attachClick wires f to b and returns it, so a combined menu can run the
+// same action as the (hidden) button.
+func attachClick(b *walk.PushButton, f func()) func() {
+	if b != nil {
+		b.Clicked().Attach(f)
+	}
+	return f
+}
+
+func newNavButton(parent walk.Container, text, tip string, f func()) *walk.PushButton {
+	b, _ := walk.NewPushButton(parent)
+	if b == nil {
+		return nil
+	}
+	b.SetText(text)
+	b.SetToolTipText(tip)
+	b.SetVisible(false)
+	b.Clicked().Attach(f)
+	return b
+}
+
+// menuAnchor is where a setting's dropdown opens: its own button when shown,
+// otherwise the 「画面 ▼」 button it now lives under.
+func (t *remoteTab) menuAnchor(b *walk.PushButton) *walk.PushButton {
+	if b != nil && b.Visible() {
+		return b
+	}
+	if t.viewBtn != nil {
+		return t.viewBtn
+	}
+	return b
+}
+
+func (t *remoteTab) showViewMenu() {
+	names := []string{"流畅", "均衡", "清晰"}
+	q := ""
+	if t.quality >= 0 && t.quality < len(names) {
+		q = names[t.quality]
+	}
+	res := ""
+	if t.resIndex >= 0 && t.resIndex < len(resolutionChoices) {
+		res = resolutionChoices[t.resIndex].label
+	}
+	color := "关"
+	if t.trueColor {
+		color = "开"
+	}
+	items := []string{
+		"画质：" + q + " ▸",
+		"分辨率：" + res + " ▸",
+		fmt.Sprintf("帧率：%d ▸", t.fps),
+		"码率：" + kbpsLabel(t.maxKbps) + " ▸",
+		"真彩：" + color + "（点击切换）",
+	}
+	actions := []func(){t.onQuality, t.onRes, t.onFPS, t.onKbps, t.onColor}
+	if len(t.monitors) > 1 && t.monitorBtn != nil {
+		items = append(items, t.monitorBtn.Text()+"（点击切换下一个）")
+		actions = append(actions, t.cycleMonitor)
+	}
+	idx := t.mgr.showMenu(t.viewBtn, items, -1)
+	if idx >= 0 && idx < len(actions) && actions[idx] != nil {
+		actions[idx]()
+	}
+}
+
+func (t *remoteTab) showOpsMenu() {
+	items := []string{"发送 Ctrl+Alt+Del"}
+	actions := []func(){t.onSAS}
+	if t.lockAvail {
+		items = append(items, "锁定对方电脑（Win+L）")
+		actions = append(actions, t.onLock)
+	}
+	idx := t.mgr.showMenu(t.opsBtn, items, -1)
+	if idx >= 0 && idx < len(actions) && actions[idx] != nil {
+		actions[idx]()
+	}
+}
+
+// setMobile shows the phone buttons instead of 「操作 ▼」 for a phone host.
+func (t *remoteTab) setMobile(v bool) {
+	if t.isMobile == v && (t.opsBtn == nil || t.opsBtn.Visible() == !v) {
+		return
+	}
+	t.isMobile = v
+	for _, b := range []*walk.PushButton{t.backBtn, t.homeBtn, t.recentBtn} {
+		if b != nil {
+			b.SetVisible(v)
+		}
+	}
+	if t.opsBtn != nil {
+		t.opsBtn.SetVisible(!v)
+	}
+}
+
+// sendNavKey presses and releases one key on the phone.
+func (t *remoteTab) sendNavKey(vk uint16, extended bool) {
+	client := t.getClient()
+	if client == nil {
+		return
+	}
+	client.SendKey(session.KeyEvent{Down: true, VK: vk, Extended: extended})
+	client.SendKey(session.KeyEvent{Down: false, VK: vk, Extended: extended})
 }
