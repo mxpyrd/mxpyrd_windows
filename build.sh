@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="${1:-1.29.0}"
+VERSION="${1:-1.30.0}"
 OUT="${2:-dist}"
 
 if ! command -v go >/dev/null 2>&1; then
@@ -120,8 +120,8 @@ build_variant() {
   build_arch "mxpy_rd_${name}_x86_v${VERSION}.exe" 386 "$CC_X86" "$tags"
 }
 
-build_variant "modern" "modern" "墨雪飘影远程（现代界面"
-build_variant "host_modern" "modern,hostonly" "墨雪飘影远程 被控端（现代界面"
+build_variant "classic" "modern" "墨雪飘影远程（经典界面"
+build_variant "host_classic" "modern,hostonly" "墨雪飘影远程 被控端（经典界面"
 
 # v1.25 起只打包现代界面；公网服务器在独立仓库 mxpy_rd_server。
 

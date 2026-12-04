@@ -75,6 +75,9 @@ type App struct {
 	idCaption   *walk.Label
 	idText      *walk.Label
 	pwdText     *walk.Label
+	pwdEyeBtn   *walk.PushButton
+	pwdShown    bool
+	pwdTextW    int // fixed width of pwdText in pixels
 	newPwdBtn   *walk.PushButton
 	copyBtn     *walk.PushButton
 	lanInfo     *walk.Label
@@ -88,6 +91,7 @@ type App struct {
 	// Viewer card.
 	peerEdit     *walk.LineEdit
 	peerPwdEdit  *walk.LineEdit
+	peerEyeBtn   *walk.PushButton
 	connectBtn   *walk.PushButton
 	fileBtn      *walk.PushButton
 	rememberPwd  *walk.CheckBox
@@ -506,9 +510,25 @@ func (a *App) buildHostCard(parent walk.Container) (*walk.GroupBox, error) {
 	_ = a.copyBtn.SetMinMaxSize(walk.Size{Width: 72}, walk.Size{Width: 90})
 
 	pwdCaption := a.mutedLabel(gb, "密码")
-	a.pwdText, _ = walk.NewLabel(gb)
+	// Password hidden by default with a 显示 / 隐藏 toggle beside it
+	// (v1.29.1, user asked for the eye button).
+	pwdRow, _ := walk.NewComposite(gb)
+	pwdRowLayout := walk.NewHBoxLayout()
+	_ = pwdRowLayout.SetMargins(walk.Margins{})
+	_ = pwdRowLayout.SetSpacing(6)
+	_ = pwdRowLayout.SetAlignment(walk.AlignHNearVCenter)
+	_ = pwdRow.SetLayout(pwdRowLayout)
+	a.pwdText, _ = walk.NewLabel(pwdRow)
 	a.pwdText.SetText("—")
-	a.newPwdBtn, _ = walk.NewPushButton(gb)
+	// 显示 / 隐藏 sits in the button column under 复制 (same width, so
+	// the two line up); 换一个 stays on the password row.
+	a.pwdEyeBtn, _ = walk.NewPushButton(gb)
+	a.pwdEyeBtn.SetText("显示")
+	a.pwdEyeBtn.SetToolTipText("显示 / 隐藏密码")
+	_ = a.pwdEyeBtn.SetMinMaxSize(walk.Size{Width: 72}, walk.Size{Width: 90})
+	hsp, _ := walk.NewHSpacer(pwdRow)
+	_ = pwdRowLayout.SetStretchFactor(hsp, 1)
+	a.newPwdBtn, _ = walk.NewPushButton(pwdRow)
 	a.newPwdBtn.SetText("换一个")
 	a.newPwdBtn.SetToolTipText("重新生成随机密码；已连接的对方不受影响，新连接要用新密码")
 	_ = a.newPwdBtn.SetMinMaxSize(walk.Size{Width: 72}, walk.Size{Width: 90})
@@ -544,13 +564,17 @@ func (a *App) buildHostCard(parent walk.Container) (*walk.GroupBox, error) {
 	_ = grid.SetRange(a.idText, walk.Rectangle{X: 0, Y: 1, Width: 1, Height: 1})
 	_ = grid.SetRange(a.copyBtn, walk.Rectangle{X: 1, Y: 1, Width: 1, Height: 1})
 	_ = grid.SetRange(pwdCaption, walk.Rectangle{X: 0, Y: 2, Width: 2, Height: 1})
-	_ = grid.SetRange(a.pwdText, walk.Rectangle{X: 0, Y: 3, Width: 1, Height: 1})
-	_ = grid.SetRange(a.newPwdBtn, walk.Rectangle{X: 1, Y: 3, Width: 1, Height: 1})
+	_ = grid.SetRange(pwdRow, walk.Rectangle{X: 0, Y: 3, Width: 1, Height: 1})
+	_ = grid.SetRange(a.pwdEyeBtn, walk.Rectangle{X: 1, Y: 3, Width: 1, Height: 1})
 	_ = grid.SetRange(a.lanInfo, walk.Rectangle{X: 0, Y: 4, Width: 2, Height: 1})
 	_ = grid.SetRange(vsp, walk.Rectangle{X: 0, Y: 5, Width: 2, Height: 1})
 	_ = grid.SetRange(hostRow, walk.Rectangle{X: 0, Y: 6, Width: 2, Height: 1})
 
 	a.copyBtn.Clicked().Attach(a.copyConnectionInfo)
+	a.pwdEyeBtn.Clicked().Attach(func() {
+		a.pwdShown = !a.pwdShown
+		a.refreshHostView()
+	})
 	a.newPwdBtn.Clicked().Attach(func() {
 		if a.fixedPwd || a.tempActive {
 			return
@@ -574,10 +598,32 @@ func (a *App) buildClientCard(parent walk.Container) (*walk.GroupBox, error) {
 	a.peerEdit.SetMaxLength(80)
 
 	pwdCaption := a.mutedLabel(gb, "密码")
-	a.peerPwdEdit, _ = walk.NewLineEdit(gb)
+	peerPwdRow, _ := walk.NewComposite(gb)
+	peerPwdLayout := walk.NewHBoxLayout()
+	_ = peerPwdLayout.SetMargins(walk.Margins{})
+	_ = peerPwdLayout.SetSpacing(6)
+	_ = peerPwdRow.SetLayout(peerPwdLayout)
+	a.peerPwdEdit, _ = walk.NewLineEdit(peerPwdRow)
 	a.peerPwdEdit.SetPasswordMode(true)
 	a.peerPwdEdit.SetMaxLength(64)
 	a.peerPwdEdit.SetCueBanner("对方显示的密码")
+	a.peerEyeBtn, _ = walk.NewPushButton(peerPwdRow)
+	a.peerEyeBtn.SetText("显示")
+	a.peerEyeBtn.SetToolTipText("显示 / 隐藏输入的密码")
+	_ = a.peerEyeBtn.SetMinMaxSize(walk.Size{Width: 52}, walk.Size{Width: 64})
+	_ = peerPwdLayout.SetStretchFactor(a.peerPwdEdit, 1)
+	a.peerEyeBtn.Clicked().Attach(func() {
+		hidden := a.peerEyeBtn.Text() == "显示"
+		a.peerPwdEdit.SetPasswordMode(!hidden)
+		// EM_SETPASSWORDCHAR does not repaint the edit by itself.
+		win.InvalidateRect(a.peerPwdEdit.Handle(), nil, true)
+		win.UpdateWindow(a.peerPwdEdit.Handle())
+		if hidden {
+			a.peerEyeBtn.SetText("隐藏")
+		} else {
+			a.peerEyeBtn.SetText("显示")
+		}
+	})
 
 	// 连接 (remote desktop) and 文件传输 (file-transfer-only session) side
 	// by side.
@@ -606,7 +652,7 @@ func (a *App) buildClientCard(parent walk.Container) (*walk.GroupBox, error) {
 	_ = grid.SetRange(peerCaption, walk.Rectangle{X: 0, Y: 0, Width: 1, Height: 1})
 	_ = grid.SetRange(a.peerEdit, walk.Rectangle{X: 0, Y: 1, Width: 1, Height: 1})
 	_ = grid.SetRange(pwdCaption, walk.Rectangle{X: 0, Y: 2, Width: 1, Height: 1})
-	_ = grid.SetRange(a.peerPwdEdit, walk.Rectangle{X: 0, Y: 3, Width: 1, Height: 1})
+	_ = grid.SetRange(peerPwdRow, walk.Rectangle{X: 0, Y: 3, Width: 1, Height: 1})
 	_ = grid.SetRange(a.rememberPwd, walk.Rectangle{X: 0, Y: 4, Width: 1, Height: 1})
 	_ = grid.SetRange(btnRow, walk.Rectangle{X: 0, Y: 5, Width: 1, Height: 1})
 	_ = grid.SetRange(hint, walk.Rectangle{X: 0, Y: 6, Width: 1, Height: 1})
@@ -966,7 +1012,16 @@ func (a *App) refreshHostView() {
 		a.idText.SetText(lan)
 		a.lanInfo.SetText("公网连接：在「设置」里填写中转服务器后显示本机 ID")
 	}
-	a.pwdText.SetText(a.hostPwd)
+	// The label keeps one width for both states (the widest of the password
+	// and the mask), so 显示 / 隐藏 no longer grows or shrinks the window.
+	a.fixPwdWidth(a.hostPwd, strings.Repeat("*", 8))
+	if a.pwdShown || a.hostPwd == "" {
+		a.pwdText.SetText(a.hostPwd)
+		a.pwdEyeBtn.SetText("隐藏")
+	} else {
+		a.pwdText.SetText(strings.Repeat("*", 8))
+		a.pwdEyeBtn.SetText("显示")
+	}
 	a.newPwdBtn.SetVisible(!a.fixedPwd && !a.tempActive)
 	if a.fixedPwd {
 		_ = a.pwdText.SetToolTipText("固定密码（在「设置」里修改）")
@@ -1783,4 +1838,32 @@ func (a *App) virtualDisplayMode() string {
 		}
 	}
 	return "auto"
+}
+
+// fixPwdWidth gives the password label one fixed width for both states
+// (shown / masked), estimated from the longest text and the label's font size. Text measurement is not used: on some systems it returned the
+// whole 4000 px bounds and made the main window extremely wide.
+func (a *App) fixPwdWidth(texts ...string) {
+	n := 0
+	for _, t := range texts {
+		if l := len([]rune(t)); l > n {
+			n = l
+		}
+	}
+	if n <= 0 {
+		return
+	}
+	if n > 32 {
+		n = 32
+	}
+	pt := 9
+	if f := a.pwdText.Font(); f != nil && f.PointSize() > 0 {
+		pt = f.PointSize()
+	}
+	// about 0.75 em per character at 96 DPI (wide letters such as W fit)
+	w := a.pwdText.IntFrom96DPI(n*pt*96*3/(72*4) + 8)
+	if w != a.pwdTextW {
+		a.pwdTextW = w
+		_ = a.pwdText.SetMinMaxSizePixels(walk.Size{Width: w}, walk.Size{Width: w, Height: 100000})
+	}
 }

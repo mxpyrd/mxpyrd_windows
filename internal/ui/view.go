@@ -101,7 +101,7 @@ type screenView struct {
 }
 
 func newScreenView(parent walk.Container) (*screenView, error) {
-	v := &screenView{status: "等待连接…", verifyLeft: 3}
+	v := &screenView{status: "等待连接…", verifyLeft: 3, cursorShape: session.CursorHidden}
 	if stretchBroken.Load() {
 		v.drawMode = 2
 		v.drawRetries = drawMaxRetries
