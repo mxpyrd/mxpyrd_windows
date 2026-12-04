@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lxn/walk"
@@ -75,6 +76,9 @@ type App struct {
 	idCaption   *walk.Label
 	idText      *walk.Label
 	pwdText     *walk.Label
+	pwdEyeBtn   *walk.PushButton
+	pwdShown    bool
+	pwdTextW    int // fixed width of pwdText in pixels
 	newPwdBtn   *walk.PushButton
 	copyBtn     *walk.PushButton
 	lanInfo     *walk.Label
@@ -82,12 +86,15 @@ type App struct {
 	hostStatus  statusLabel
 	copyGen     int
 	fileWins    map[*fileWindow]bool // open file transfer windows
+	fileSeq     int                  // ids of file windows (Wails pages)
+	approve     *approveUI           // waiting connect prompt (Wails page)
 	peerPasting bool
 	peerLastLen int
 
 	// Viewer card.
 	peerEdit     *walk.LineEdit
 	peerPwdEdit  *walk.LineEdit
+	peerEyeBtn   *walk.PushButton
 	connectBtn   *walk.PushButton
 	fileBtn      *walk.PushButton
 	rememberPwd  *walk.CheckBox
@@ -142,7 +149,15 @@ type App struct {
 	// the dialog is closed.
 	svcStatus *walk.Label
 
+	// v2.0 Wails front end (bridge.go): settingsSink takes the settings
+	// dialog instead of running it; setSess is the hidden dialog the Wails
+	// settings window edits.
+	settingsSink func(*walk.Dialog, *settingsForm, []string, []*walk.Composite)
+	setSess      *settingsSession
+
 	sessions  *sessionManager
+	notices   map[string]UINotice // v2.0: messages for the Wails pages
+	closing   atomic.Bool
 	clipboard *platform.Clipboard
 
 	theme       themeOptions
@@ -162,6 +177,7 @@ type App struct {
 	logF     *os.File
 	logPath  string
 	logLines []string
+	logSeq   int // lines logged so far (the Wails log window reads from it)
 	logWin   *walk.MainWindow
 	logBox   *walk.TextEdit
 
@@ -264,8 +280,10 @@ func New(opts Options) (*App, error) {
 		a.logf("密码策略：每次启动随机生成")
 	}
 
-	centerOnScreen(a.mw)
-	a.mw.Show()
+	if !Headless {
+		centerOnScreen(a.mw)
+		a.mw.Show()
+	}
 
 	svcState := service.Query()
 	if !svcState.Installed {
@@ -506,8 +524,22 @@ func (a *App) buildHostCard(parent walk.Container) (*walk.GroupBox, error) {
 	_ = a.copyBtn.SetMinMaxSize(walk.Size{Width: 72}, walk.Size{Width: 90})
 
 	pwdCaption := a.mutedLabel(gb, "密码")
-	a.pwdText, _ = walk.NewLabel(gb)
+	// Password hidden by default with a 显示 / 隐藏 toggle beside it
+	// (v1.29.1, user asked for the eye button).
+	pwdRow, _ := walk.NewComposite(gb)
+	pwdRowLayout := walk.NewHBoxLayout()
+	_ = pwdRowLayout.SetMargins(walk.Margins{})
+	_ = pwdRowLayout.SetSpacing(6)
+	_ = pwdRowLayout.SetAlignment(walk.AlignHNearVCenter)
+	_ = pwdRow.SetLayout(pwdRowLayout)
+	a.pwdText, _ = walk.NewLabel(pwdRow)
 	a.pwdText.SetText("—")
+	a.pwdEyeBtn, _ = walk.NewPushButton(pwdRow)
+	a.pwdEyeBtn.SetText("显示")
+	a.pwdEyeBtn.SetToolTipText("显示 / 隐藏密码")
+	_ = a.pwdEyeBtn.SetMinMaxSize(walk.Size{Width: 52}, walk.Size{Width: 64})
+	hsp, _ := walk.NewHSpacer(pwdRow)
+	_ = pwdRowLayout.SetStretchFactor(hsp, 1)
 	a.newPwdBtn, _ = walk.NewPushButton(gb)
 	a.newPwdBtn.SetText("换一个")
 	a.newPwdBtn.SetToolTipText("重新生成随机密码；已连接的对方不受影响，新连接要用新密码")
@@ -544,13 +576,17 @@ func (a *App) buildHostCard(parent walk.Container) (*walk.GroupBox, error) {
 	_ = grid.SetRange(a.idText, walk.Rectangle{X: 0, Y: 1, Width: 1, Height: 1})
 	_ = grid.SetRange(a.copyBtn, walk.Rectangle{X: 1, Y: 1, Width: 1, Height: 1})
 	_ = grid.SetRange(pwdCaption, walk.Rectangle{X: 0, Y: 2, Width: 2, Height: 1})
-	_ = grid.SetRange(a.pwdText, walk.Rectangle{X: 0, Y: 3, Width: 1, Height: 1})
+	_ = grid.SetRange(pwdRow, walk.Rectangle{X: 0, Y: 3, Width: 1, Height: 1})
 	_ = grid.SetRange(a.newPwdBtn, walk.Rectangle{X: 1, Y: 3, Width: 1, Height: 1})
 	_ = grid.SetRange(a.lanInfo, walk.Rectangle{X: 0, Y: 4, Width: 2, Height: 1})
 	_ = grid.SetRange(vsp, walk.Rectangle{X: 0, Y: 5, Width: 2, Height: 1})
 	_ = grid.SetRange(hostRow, walk.Rectangle{X: 0, Y: 6, Width: 2, Height: 1})
 
 	a.copyBtn.Clicked().Attach(a.copyConnectionInfo)
+	a.pwdEyeBtn.Clicked().Attach(func() {
+		a.pwdShown = !a.pwdShown
+		a.refreshHostView()
+	})
 	a.newPwdBtn.Clicked().Attach(func() {
 		if a.fixedPwd || a.tempActive {
 			return
@@ -574,10 +610,32 @@ func (a *App) buildClientCard(parent walk.Container) (*walk.GroupBox, error) {
 	a.peerEdit.SetMaxLength(80)
 
 	pwdCaption := a.mutedLabel(gb, "密码")
-	a.peerPwdEdit, _ = walk.NewLineEdit(gb)
+	peerPwdRow, _ := walk.NewComposite(gb)
+	peerPwdLayout := walk.NewHBoxLayout()
+	_ = peerPwdLayout.SetMargins(walk.Margins{})
+	_ = peerPwdLayout.SetSpacing(6)
+	_ = peerPwdRow.SetLayout(peerPwdLayout)
+	a.peerPwdEdit, _ = walk.NewLineEdit(peerPwdRow)
 	a.peerPwdEdit.SetPasswordMode(true)
 	a.peerPwdEdit.SetMaxLength(64)
 	a.peerPwdEdit.SetCueBanner("对方显示的密码")
+	a.peerEyeBtn, _ = walk.NewPushButton(peerPwdRow)
+	a.peerEyeBtn.SetText("显示")
+	a.peerEyeBtn.SetToolTipText("显示 / 隐藏输入的密码")
+	_ = a.peerEyeBtn.SetMinMaxSize(walk.Size{Width: 52}, walk.Size{Width: 64})
+	_ = peerPwdLayout.SetStretchFactor(a.peerPwdEdit, 1)
+	a.peerEyeBtn.Clicked().Attach(func() {
+		hidden := a.peerEyeBtn.Text() == "显示"
+		a.peerPwdEdit.SetPasswordMode(!hidden)
+		// EM_SETPASSWORDCHAR does not repaint the edit by itself.
+		win.InvalidateRect(a.peerPwdEdit.Handle(), nil, true)
+		win.UpdateWindow(a.peerPwdEdit.Handle())
+		if hidden {
+			a.peerEyeBtn.SetText("隐藏")
+		} else {
+			a.peerEyeBtn.SetText("显示")
+		}
+	})
 
 	// 连接 (remote desktop) and 文件传输 (file-transfer-only session) side
 	// by side.
@@ -606,7 +664,7 @@ func (a *App) buildClientCard(parent walk.Container) (*walk.GroupBox, error) {
 	_ = grid.SetRange(peerCaption, walk.Rectangle{X: 0, Y: 0, Width: 1, Height: 1})
 	_ = grid.SetRange(a.peerEdit, walk.Rectangle{X: 0, Y: 1, Width: 1, Height: 1})
 	_ = grid.SetRange(pwdCaption, walk.Rectangle{X: 0, Y: 2, Width: 1, Height: 1})
-	_ = grid.SetRange(a.peerPwdEdit, walk.Rectangle{X: 0, Y: 3, Width: 1, Height: 1})
+	_ = grid.SetRange(peerPwdRow, walk.Rectangle{X: 0, Y: 3, Width: 1, Height: 1})
 	_ = grid.SetRange(a.rememberPwd, walk.Rectangle{X: 0, Y: 4, Width: 1, Height: 1})
 	_ = grid.SetRange(btnRow, walk.Rectangle{X: 0, Y: 5, Width: 1, Height: 1})
 	_ = grid.SetRange(hint, walk.Rectangle{X: 0, Y: 6, Width: 1, Height: 1})
@@ -691,9 +749,9 @@ func (a *App) buildHeader(parent walk.Container) error {
 	}
 
 	a.headerSub, _ = walk.NewLabel(texts)
-	subtitle := "局域网 + 公网 · AES-256-GCM 加密 · 支持 Windows 7 / Server 2012"
+	subtitle := "局域网 + 公网 · AES-256-GCM 加密 · 支持 Windows 10 / 11"
 	if hostOnly {
-		subtitle = "仅被控端 · AES-256-GCM 加密 · 支持 Windows 7 / Server 2012"
+		subtitle = "仅被控端 · AES-256-GCM 加密 · 支持 Windows 10 / 11"
 	}
 	a.headerSub.SetText(subtitle)
 	a.headerSub.SetTextColor(walk.RGB(191, 219, 254))
@@ -966,7 +1024,16 @@ func (a *App) refreshHostView() {
 		a.idText.SetText(lan)
 		a.lanInfo.SetText("公网连接：在「设置」里填写中转服务器后显示本机 ID")
 	}
-	a.pwdText.SetText(a.hostPwd)
+	// The label keeps one width for both states (the widest of the password
+	// and the mask), so 显示 / 隐藏 no longer grows or shrinks the window.
+	a.fixPwdWidth(a.hostPwd, strings.Repeat("*", 8))
+	if a.pwdShown || a.hostPwd == "" {
+		a.pwdText.SetText(a.hostPwd)
+		a.pwdEyeBtn.SetText("隐藏")
+	} else {
+		a.pwdText.SetText(strings.Repeat("*", 8))
+		a.pwdEyeBtn.SetText("显示")
+	}
 	a.newPwdBtn.SetVisible(!a.fixedPwd && !a.tempActive)
 	if a.fixedPwd {
 		_ = a.pwdText.SetToolTipText("固定密码（在「设置」里修改）")
@@ -1543,16 +1610,16 @@ func (a *App) showConnectError(peer string, err error) {
 	}
 	switch {
 	case errors.Is(err, session.ErrRejected) || strings.Contains(err.Error(), session.ErrRejected.Error()):
-		walk.MsgBox(a.mw, "对方拒绝", "连接 "+peer+" 失败：对方拒绝了这次连接。", walk.MsgBoxIconInformation|walk.MsgBoxOK)
+		a.msgBox("main", "对方拒绝", "连接 "+peer+" 失败：对方拒绝了这次连接。", walk.MsgBoxIconInformation|walk.MsgBoxOK)
 		return
 	case errors.Is(err, session.ErrApproveTimeout) || strings.Contains(err.Error(), session.ErrApproveTimeout.Error()):
-		walk.MsgBox(a.mw, "对方未接受", "连接 "+peer+" 失败：对方没有在 30 秒内点击接受，连接已取消。\n\n可以请对方守在电脑前再试一次。", walk.MsgBoxIconInformation|walk.MsgBoxOK)
+		a.msgBox("main", "对方未接受", "连接 "+peer+" 失败：对方没有在 30 秒内点击接受，连接已取消。\n\n可以请对方守在电脑前再试一次。", walk.MsgBoxIconInformation|walk.MsgBoxOK)
 		return
 	}
 	if !errors.Is(err, session.ErrBadPassword) && !strings.Contains(err.Error(), session.ErrBadPassword.Error()) {
 		return
 	}
-	walk.MsgBox(a.mw, "密码错误",
+	a.msgBox("main", "密码错误",
 		"连接 "+peer+" 失败：密码错误。\n\n请核对对方窗口上显示的密码（区分大小写）。对方点过「换一个」或重新打开程序后，旧密码就失效了。",
 		walk.MsgBoxIconWarning|walk.MsgBoxOK)
 	if a.peerPwdEdit != nil {
@@ -1585,6 +1652,7 @@ func (a *App) logf(format string, args ...interface{}) {
 		_, _ = fmt.Fprintln(a.logF, line)
 	}
 	a.logLines = append(a.logLines, short)
+	a.logSeq++
 	if len(a.logLines) > 3000 {
 		a.logLines = append([]string(nil), a.logLines[len(a.logLines)-2000:]...)
 	}
@@ -1648,6 +1716,7 @@ func logDir() (string, error) {
 }
 
 func (a *App) shutdown() {
+	a.closing.Store(true)
 	if a.sessions != nil {
 		a.sessions.closeAll()
 	}
@@ -1783,4 +1852,31 @@ func (a *App) virtualDisplayMode() string {
 		}
 	}
 	return "auto"
+}
+
+// fixPwdWidth gives the password label the width of the wider of texts.
+func (a *App) fixPwdWidth(texts ...string) {
+	c, err := a.pwdText.CreateCanvas()
+	if err != nil {
+		return
+	}
+	defer c.Dispose()
+	w := 0
+	for _, t := range texts {
+		if t == "" {
+			continue
+		}
+		r, _, err := c.MeasureTextPixels(t, a.pwdText.Font(), walk.Rectangle{Width: 4000, Height: 400}, walk.TextSingleLine)
+		if err == nil && r.Width > w {
+			w = r.Width
+		}
+	}
+	if w <= 0 {
+		return
+	}
+	w += a.pwdText.IntFrom96DPI(4)
+	if w != a.pwdTextW {
+		a.pwdTextW = w
+		_ = a.pwdText.SetMinMaxSizePixels(walk.Size{Width: w}, walk.Size{Width: w})
+	}
 }

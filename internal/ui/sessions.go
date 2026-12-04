@@ -34,10 +34,16 @@ type sessionManager struct {
 	hookDone chan struct{}
 
 	active atomic.Pointer[session.Client]
+
+	// v2.0 test4 (bridge_remote.go): the Wails session window, the picture
+	// area on it, and where a toolbar menu opens.
+	host         winapi.HWND
+	area         [4]int32
+	menuX, menuY int32
 }
 
 func newSessionManager(app *App) *sessionManager {
-	return &sessionManager{app: app}
+	return &sessionManager{app: app, menuX: -1, menuY: -1}
 }
 
 // Frame-rate choices shown by the per-tab "帧率" button.
@@ -128,8 +134,12 @@ func (m *sessionManager) open(target dialTarget, password string) {
 
 func (m *sessionManager) ensureWindow() error {
 	if m.win != nil {
-		winapi.ShowWindow(m.win.Handle(), winapi.SW_RESTORE)
-		_ = m.win.BringToTop()
+		if remoteMode() {
+			go RemoteOpenHook()
+		} else {
+			winapi.ShowWindow(m.win.Handle(), winapi.SW_RESTORE)
+			_ = m.win.BringToTop()
+		}
 		if m.hook == nil {
 			m.installHook()
 		}
@@ -192,19 +202,32 @@ func (m *sessionManager) ensureWindow() error {
 		m.ui(func() { m.closeWindow() })
 	})
 
-	centerOnScreen(win)
-	win.Show()
-	_ = win.BringToTop()
+	if remoteMode() {
+		go RemoteOpenHook()
+	} else {
+		centerOnScreen(win)
+		win.Show()
+		_ = win.BringToTop()
+	}
 	m.installHook()
 	return nil
 }
 
+// hookTarget is the window that must be in front for keys to go to the
+// remote computer.
+func (m *sessionManager) hookTarget() winapi.HWND {
+	if remoteMode() && m.host != 0 {
+		return m.host
+	}
+	return m.win.Handle()
+}
+
 func (m *sessionManager) installHook() {
 	if m.hook != nil && m.win != nil {
-		m.hook.SetTarget(m.win.Handle())
+		m.hook.SetTarget(m.hookTarget())
 		return
 	}
-	hook, err := platform.StartKeyHook(m.win.Handle(), func(ev platform.KeyEvent) {
+	hook, err := platform.StartKeyHook(m.hookTarget(), func(ev platform.KeyEvent) {
 		if client := m.active.Load(); client != nil {
 			client.SendKey(session.KeyEvent{
 				Down:     ev.Down,
@@ -249,6 +272,12 @@ func (m *sessionManager) closeWindow() {
 	if m.hook != nil {
 		m.hook.SetTarget(0)
 	}
+	if remoteMode() {
+		for _, t := range m.pages {
+			m.disposeScreen(t)
+		}
+		defer func() { go RemoteCloseHook() }()
+	}
 	hwnd := uintptr(0)
 	if m.win != nil {
 		hwnd = uintptr(m.win.Handle())
@@ -279,6 +308,7 @@ func (m *sessionManager) destroyPage(t *remoteTab) {
 					m.app.logf("释放标签页出错（已忽略）：%v", r)
 				}
 			}()
+			m.disposeScreen(t)
 			if !page.IsDisposed() {
 				page.Dispose()
 			}
@@ -631,6 +661,9 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 	_ = layout.SetStretchFactor(tab.screen, 1000)
 	_ = layout.SetStretchFactor(statusPanel, 0)
 
+	if remoteMode() {
+		m.adopt(tab)
+	}
 	return tab
 }
 
@@ -754,6 +787,7 @@ func (m *sessionManager) refreshActive() {
 	if m.hook != nil {
 		m.hook.SetArea(area)
 	}
+	m.placeScreens()
 }
 
 func (m *sessionManager) closeActiveTab() {
@@ -772,6 +806,9 @@ func (m *sessionManager) closeActiveTab() {
 func (m *sessionManager) showMenu(anchor *walk.PushButton, items []string, checked int) int {
 	if m.win == nil || anchor == nil {
 		return -1
+	}
+	if remoteMode() && m.host != 0 {
+		return m.showMenuAt(items, checked)
 	}
 	if m.hook != nil {
 		m.hook.SetSuspended(true)
@@ -792,14 +829,21 @@ func (m *sessionManager) toggleFullscreen() {
 	if m.win == nil {
 		return
 	}
+	if remoteMode() {
+		if RemoteFullscreenHook != nil {
+			go RemoteFullscreenHook()
+		}
+		return
+	}
 	_ = m.win.SetFullscreen(!m.win.Fullscreen())
 }
 
 // remoteTab is one tab/page with its own client and screen widget.
 type remoteTab struct {
-	mgr  *sessionManager
-	page *walk.TabPage
-	addr string
+	adopted bool // v2.0: the picture is a top-level window over the Wails page
+	mgr     *sessionManager
+	page    *walk.TabPage
+	addr    string
 
 	client     atomic.Pointer[session.Client]
 	closed     atomic.Bool
@@ -828,6 +872,10 @@ type remoteTab struct {
 	privacyBtn    *walk.PushButton
 	lockBtn       *walk.PushButton
 	audioOn       bool
+	// What the status line shows, for the Wails page.
+	statusText  string
+	statusColor walk.Color
+	statusTip   string
 	// livePeer is the recent-list key of the connected peer, "" when not
 	// connected (v1.20: 「连接中」 in the list, last time updated on
 	// disconnect).
@@ -848,6 +896,7 @@ func (t *remoteTab) getClient() *session.Client {
 }
 
 func (t *remoteTab) setStatus(text string, color walk.Color) {
+	t.statusText, t.statusColor = text, color
 	if t.status == nil {
 		return
 	}
@@ -1190,6 +1239,7 @@ func (t *remoteTab) startStats(client *session.Client) {
 					}
 					t.screen.setScreenState(session.ScreenStateText(st))
 					t.setStatus(line, colorOK)
+					t.statusTip = tip
 					if t.status != nil {
 						_ = t.status.SetToolTipText(tip)
 					}

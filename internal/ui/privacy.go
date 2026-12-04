@@ -62,10 +62,10 @@ func (m *sessionManager) newPrivacyButton(tab *remoteTab, toolbar *walk.Composit
 		st := client.PrivacyStatus()
 		switch st.State {
 		case session.PrivacyUnsupported:
-			walk.MsgBox(m.win, "隐私屏", "对方无法开启隐私屏："+st.Reason, walk.MsgBoxIconInformation)
+			m.app.msgBox("remote", "隐私屏", "对方无法开启隐私屏："+st.Reason, walk.MsgBoxIconInformation)
 			return
 		case session.PrivacyDenied:
-			walk.MsgBox(m.win, "隐私屏", "对方不允许开启隐私屏（或当前是只看不控）。", walk.MsgBoxIconInformation)
+			m.app.msgBox("remote", "隐私屏", "对方不允许开启隐私屏（或当前是只看不控）。", walk.MsgBoxIconInformation)
 			return
 		}
 		items := []string{privacyItemOn}

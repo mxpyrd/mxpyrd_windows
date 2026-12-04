@@ -86,6 +86,9 @@ func (a *App) openSettings() {
 		_ = dlg.SetIcon(icon)
 	}
 	defer func() {
+		if a.setSess != nil && a.setSess.dlg == dlg {
+			return // kept by the Wails settings window (bridge.go)
+		}
 		a.svcStatus = nil
 	}()
 	_ = dlg.SetTitle("设置")
@@ -623,6 +626,10 @@ func (a *App) openSettings() {
 			_ = dlg.SetMinMaxSizePixels(sz, sz)
 		})
 	})
+	if a.settingsSink != nil {
+		a.settingsSink(dlg, f, titles, pages)
+		return
+	}
 	dlg.Run()
 }
 

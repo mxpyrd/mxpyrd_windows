@@ -138,7 +138,7 @@ func (a *App) installServiceFromUI() {
 	msg := "安装后，本机开机即以系统权限运行被控端（不需要登录），锁屏、UAC 和登录界面也能远程查看和操作。\n\n" +
 		"将使用当前的端口/公网设置（本机 ID），并把访问密码固定为当前密码，以明文写入配置文件：\n" + a.fileCfg.path +
 		"\n\n系统服务权限很高，请使用足够强的密码。继续吗？"
-	if walk.MsgBox(a.mw, "安装系统服务", msg, walk.MsgBoxYesNo|walk.MsgBoxIconWarning) != walk.DlgCmdYes {
+	if a.msgBox("main", "安装系统服务", msg, walk.MsgBoxYesNo|walk.MsgBoxIconWarning) != walk.DlgCmdYes {
 		return
 	}
 
@@ -184,7 +184,7 @@ func (a *App) installServiceFromUI() {
 }
 
 func (a *App) uninstallServiceFromUI() {
-	if walk.MsgBox(a.mw, "卸载系统服务", "卸载后锁屏、UAC 界面将无法远程操作。继续吗？", walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) != walk.DlgCmdYes {
+	if a.msgBox("main", "卸载系统服务", "卸载后锁屏、UAC 界面将无法远程操作。继续吗？", walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) != walk.DlgCmdYes {
 		return
 	}
 	exe, err := os.Executable()

@@ -27,6 +27,7 @@ type statusBadge struct {
 	*walk.Composite
 	cw    *walk.CustomWidget
 	text  string
+	color walk.Color // last SetTextColor, read by the Wails front end
 	font  *walk.Font
 	brush *walk.SolidColorBrush
 	// v1.28: a left click copies the tooltip (the whole status: picture,
@@ -151,6 +152,7 @@ func (b *statusBadge) SetText(text string) error {
 }
 
 func (b *statusBadge) SetTextColor(color walk.Color) {
+	b.color = color
 	brush, err := walk.NewSolidColorBrush(color)
 	if err != nil {
 		return

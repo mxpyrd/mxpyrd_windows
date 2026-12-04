@@ -135,7 +135,7 @@ func (a *App) startTempService(confirm bool) {
 	if service.Query().Installed {
 		a.logf("本机已安装正式系统服务，不需要临时系统服务")
 		if confirm {
-			walk.MsgBox(a.mw, "临时系统服务", "本机已安装正式系统服务，锁屏 / UAC 界面本来就可以远程操作，不需要临时服务。", walk.MsgBoxIconInformation)
+			a.msgBox("main", "临时系统服务", "本机已安装正式系统服务，锁屏 / UAC 界面本来就可以远程操作，不需要临时服务。", walk.MsgBoxIconInformation)
 		}
 		return
 	}
@@ -143,7 +143,7 @@ func (a *App) startTempService(confirm bool) {
 		msg := fmt.Sprintf("另一个正在运行的远程协助程序（PID %d）已开启临时系统服务，本机已可被连接。", st.OwnerPID)
 		a.logf("%s", msg)
 		if confirm {
-			walk.MsgBox(a.mw, "临时系统服务", msg, walk.MsgBoxIconInformation)
+			a.msgBox("main", "临时系统服务", msg, walk.MsgBoxIconInformation)
 		}
 		return
 	}
@@ -151,7 +151,7 @@ func (a *App) startTempService(confirm bool) {
 		msg := "临时系统服务没有界面，无法弹出「每次连接需本机点击接受」的提示。\n请先在设置里关闭该选项，再开启临时系统服务。"
 		a.logf("未开启临时系统服务：已开启「每次连接需本机点击接受」")
 		if confirm {
-			walk.MsgBox(a.mw, "临时系统服务", msg, walk.MsgBoxIconWarning)
+			a.msgBox("main", "临时系统服务", msg, walk.MsgBoxIconWarning)
 		}
 		return
 	}
@@ -159,7 +159,7 @@ func (a *App) startTempService(confirm bool) {
 	if err != nil {
 		a.logf("无法开启临时系统服务：%v", err)
 		if confirm {
-			walk.MsgBox(a.mw, "临时系统服务", "无法开启临时系统服务："+err.Error(), walk.MsgBoxIconError)
+			a.msgBox("main", "临时系统服务", "无法开启临时系统服务："+err.Error(), walk.MsgBoxIconError)
 		} else {
 			a.tempNote = "临时系统服务未开启：" + err.Error()
 			a.refreshHostView()
@@ -173,7 +173,7 @@ func (a *App) startTempService(confirm bool) {
 			"• 对方能在锁屏时操作本机，请只把密码告诉信任的人；\n" +
 			"• 退出程序时临时服务自动停止并删除，不会常驻。\n\n" +
 			"部分安全软件会拦截创建服务，出现提示时请选择允许。继续吗？"
-		if walk.MsgBox(a.mw, "开启临时系统服务", msg, walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) != walk.DlgCmdYes {
+		if a.msgBox("main", "开启临时系统服务", msg, walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) != walk.DlgCmdYes {
 			return
 		}
 	}
@@ -279,7 +279,7 @@ func (a *App) tempStarted(err error, wasRunning, interactive bool) {
 			a.refreshHostView()
 		}
 		if interactive {
-			walk.MsgBox(a.mw, "临时系统服务", msg, walk.MsgBoxIconWarning)
+			a.msgBox("main", "临时系统服务", msg, walk.MsgBoxIconWarning)
 		}
 		a.refreshServiceStatus()
 		return

@@ -56,6 +56,14 @@ type fileWindow struct {
 	jobsMu sync.Mutex
 	wake   chan struct{}
 	stop   chan struct{}
+
+	// v2.0 Wails front end (bridge_files.go): id names the window; preset
+	// and confirmed answer the next name prompt / delete question; conflict
+	// is the 目标已存在 question waiting for the page.
+	id        int
+	preset    *string
+	confirmed bool
+	conflict  *uiConflict
 }
 
 // openFileWindow opens a file transfer window and starts connecting.
@@ -77,6 +85,11 @@ func (a *App) openFileWindow(target dialTarget, password string) {
 		a.fileWins = map[*fileWindow]bool{}
 	}
 	a.fileWins[w] = true
+	a.fileSeq++
+	w.id = a.fileSeq
+	if Headless && OpenFileHook != nil {
+		go OpenFileHook(w.id, w.peer)
+	}
 	go w.worker()
 	go w.ticker()
 	w.connect()
@@ -243,9 +256,11 @@ func (w *fileWindow) build() error {
 
 	w.local.setButtons(true)
 	w.remote.setButtons(false)
-	centerOnScreen(win)
-	win.Show()
-	_ = win.BringToTop()
+	if !Headless {
+		centerOnScreen(win)
+		win.Show()
+		_ = win.BringToTop()
+	}
 	w.local.navigate(localHome())
 	return nil
 }
@@ -282,6 +297,9 @@ func (w *fileWindow) close() {
 		winapi.DestroyWindow(hwnd)
 	}
 	delete(w.app.fileWins, w)
+	if Headless && FileClosedHook != nil {
+		go FileClosedHook(w.id)
+	}
 	w.app.updateClientStatus()
 }
 
@@ -598,7 +616,7 @@ func (p *filePane) mkdir() {
 		p.w.setStatusErr("请先进入一个磁盘或文件夹")
 		return
 	}
-	name, ok := inputBox(p.w.win, p.w.app, "新建文件夹", "文件夹名称：", "新建文件夹")
+	name, ok := p.w.input("新建文件夹", "文件夹名称：", "新建文件夹")
 	if !ok || name == "" {
 		return
 	}
@@ -628,8 +646,7 @@ func (p *filePane) deleteSelected() {
 	if len(sel) > 1 {
 		what = fmt.Sprintf("选中的 %d 项", len(sel))
 	}
-	if walk.MsgBox(p.w.win, "删除", fmt.Sprintf("确定删除%s%s吗？\n文件夹会连同其中的内容一起删除，无法恢复。", p.side(), what),
-		walk.MsgBoxYesNo|walk.MsgBoxIconWarning) != walk.DlgCmdYes {
+	if !p.w.confirm("删除", fmt.Sprintf("确定删除%s%s吗？\n文件夹会连同其中的内容一起删除，无法恢复。", p.side(), what)) {
 		return
 	}
 	dir := p.path
@@ -662,7 +679,7 @@ func (p *filePane) renameSelected() {
 		return
 	}
 	old := sel[0].Name
-	name, ok := inputBox(p.w.win, p.w.app, "重命名", "新名称：", old)
+	name, ok := p.w.input("重命名", "新名称：", old)
 	if !ok || name == "" || name == old {
 		return
 	}
@@ -1192,9 +1209,13 @@ func (w *fileWindow) resolveConflict(j *xferJob, name string, ce *session.Confli
 		return j.conflict
 	}
 	res := make(chan conflictChoice, 1)
-	w.ui(func() {
-		res <- conflictDialog(w.win, w.app, name, ce, srcSize, srcMTime)
-	})
+	if Headless {
+		w.askConflict(name, ce, srcSize, srcMTime, res)
+	} else {
+		w.ui(func() {
+			res <- conflictDialog(w.win, w.app, name, ce, srcSize, srcMTime)
+		})
+	}
 	var ch conflictChoice
 	select {
 	case ch = <-res:
@@ -1522,4 +1543,30 @@ func inputBox(owner walk.Form, app *App, title, prompt, initial string) (string,
 	edit.SetTextSelection(0, -1)
 	dlg.Run()
 	return result, accepted
+}
+
+// input asks for one line of text; the Wails page gives the answer ahead
+// (preset).
+func (w *fileWindow) input(title, prompt, initial string) (string, bool) {
+	if w.preset != nil {
+		v := *w.preset
+		w.preset = nil
+		return v, true
+	}
+	if Headless {
+		return "", false
+	}
+	return inputBox(w.win, w.app, title, prompt, initial)
+}
+
+// confirm asks a yes/no question; the Wails page asks it itself first.
+func (w *fileWindow) confirm(title, text string) bool {
+	if w.confirmed {
+		w.confirmed = false
+		return true
+	}
+	if Headless {
+		return false
+	}
+	return walk.MsgBox(w.win, title, text, walk.MsgBoxYesNo|walk.MsgBoxIconWarning) == walk.DlgCmdYes
 }

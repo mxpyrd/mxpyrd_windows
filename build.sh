@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 在 Linux/macOS 上交叉编译 Windows 版本的 LAN 远程协助工具。
 #
-# 需要 Go 1.20.x（1.21 及以上编译出的程序无法在 Windows 7 / Server 2012
-# 上运行）。用法：
+# v2.0（Wails v3 新界面，feat/wails-ui）需要 Go 1.26+；程序需要 Windows 10+
+# 和 WebView2（Win10/11 一般自带）。旧界面分支仍用 Go 1.20 支持 Win7。用法：
 #   ./build.sh [版本号] [输出目录]
 #
 # 如果系统里装了 mingw-w64 交叉编译器，会自动启用 cgo 并编入 DXGI 桌面复制
@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="${1:-1.29.0}"
+VERSION="${1:-2.0.0}"
 OUT="${2:-dist}"
 
 if ! command -v go >/dev/null 2>&1; then
@@ -20,9 +20,10 @@ if ! command -v go >/dev/null 2>&1; then
 fi
 
 GO_VERSION="$(go env GOVERSION)"
-if [[ "$GO_VERSION" != go1.20* ]]; then
-  echo "警告：当前 $GO_VERSION 不是 Go 1.20.x，编译出的程序可能无法在 Windows 7 / Server 2012 上运行。" >&2
-fi
+case "$GO_VERSION" in
+  go1.2[6-9]*|go1.[3-9]*) ;;
+  *) echo "错误：新界面（Wails v3）需要 Go 1.26 及以上，当前 $GO_VERSION" >&2; exit 1 ;;
+esac
 
 CC_X64="${CC_X64:-x86_64-w64-mingw32-gcc}"
 CC_X86="${CC_X86:-i686-w64-mingw32-gcc}"
@@ -120,8 +121,8 @@ build_variant() {
   build_arch "mxpy_rd_${name}_x86_v${VERSION}.exe" 386 "$CC_X86" "$tags"
 }
 
-build_variant "modern" "modern" "墨雪飘影远程（现代界面"
-build_variant "host_modern" "modern,hostonly" "墨雪飘影远程 被控端（现代界面"
+build_variant "modern" "modern,production" "墨雪飘影远程（现代界面"
+build_variant "host_modern" "modern,hostonly,production" "墨雪飘影远程 被控端（现代界面"
 
 # v1.25 起只打包现代界面；公网服务器在独立仓库 mxpy_rd_server。
 

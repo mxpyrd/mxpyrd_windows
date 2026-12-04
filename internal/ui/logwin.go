@@ -13,6 +13,10 @@ import (
 // openLogWindow shows the run log in its own window, filled with the lines
 // logged so far. The main window no longer carries the log.
 func (a *App) openLogWindow() {
+	if Headless && OpenLogHook != nil {
+		go OpenLogHook()
+		return
+	}
 	if a.logWin != nil && !a.logWin.IsDisposed() {
 		win.ShowWindow(a.logWin.Handle(), win.SW_RESTORE)
 		_ = a.logWin.BringToTop()

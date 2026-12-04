@@ -209,7 +209,7 @@ func (t *remoteTab) startRecord(manual bool) {
 		}
 		if msg != "" {
 			a.logf("录屏：%s", strings.ReplaceAll(msg, "\n\n", ""))
-			walk.MsgBox(a.mw, "录屏", msg, walk.MsgBoxIconInformation|walk.MsgBoxOK)
+			a.msgBox("main", "录屏", msg, walk.MsgBoxIconInformation|walk.MsgBoxOK)
 			return
 		}
 	}

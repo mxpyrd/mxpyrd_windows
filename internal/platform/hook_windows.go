@@ -208,10 +208,13 @@ func keyHookProc(nCode int32, wParam, lParam uintptr) (ret uintptr) {
 // the viewer no longer holds the keyboard hostage (v1.17.3).
 func (h *KeyHook) capturing() bool {
 	target := h.target.Load()
-	if target == 0 || uintptr(win.GetForegroundWindow()) != target {
+	area := win.HWND(h.area.Load())
+	// v2.0: the picture may be its own top-level window over the page, so
+	// it counts as the viewer being in front too.
+	fg := uintptr(win.GetForegroundWindow())
+	if target == 0 || (fg != target && fg != uintptr(area)) {
 		return false
 	}
-	area := win.HWND(h.area.Load())
 	if area == 0 || !win.IsWindowVisible(area) {
 		return false
 	}

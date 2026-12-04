@@ -21,6 +21,17 @@ const (
 // index of the selected item, or -1 when the user dismissed it. checked marks
 // the item that should show a check mark.
 func ShowPopupMenu(owner, anchor win.HWND, items []string, checked int) int {
+	var r win.RECT
+	if !win.GetWindowRect(anchor, &r) {
+		return -1
+	}
+	// Center the whole popup under the button, not just its text.
+	return ShowPopupMenuAt(owner, r.Left+(r.Right-r.Left)/2, r.Bottom, items, checked)
+}
+
+// ShowPopupMenuAt displays a native popup menu centered on screen point
+// (x, y), top edge at y (v2.0: under a button of the Wails toolbar).
+func ShowPopupMenuAt(owner win.HWND, x, y int32, items []string, checked int) int {
 	hmenu := win.CreatePopupMenu()
 	if hmenu == 0 {
 		return -1
@@ -44,13 +55,7 @@ func ShowPopupMenu(owner, anchor win.HWND, items []string, checked int) int {
 		_, _, _ = procAppendMenu.Call(uintptr(hmenu), flags, uintptr(idBase+i), uintptr(unsafe.Pointer(text)))
 	}
 
-	var r win.RECT
-	if !win.GetWindowRect(anchor, &r) {
-		return -1
-	}
-	// Center the whole popup under the button, not just its text.
-	x := r.Left + (r.Right-r.Left)/2
-	cmd := win.TrackPopupMenuEx(hmenu, tpmReturnCmd|tpmCenterAlign, x, r.Bottom, owner, nil)
+	cmd := win.TrackPopupMenuEx(hmenu, tpmReturnCmd|tpmCenterAlign, x, y, owner, nil)
 	if int(cmd) < idBase {
 		return -1
 	}

@@ -139,12 +139,17 @@ func (a *App) showApprovePrompt(req session.ApproveRequest, res chan<- session.A
 	_ = reject.SetMinMaxSize(walk.Size{Width: 90}, walk.Size{Width: 120})
 
 	done := false
+	ui := &approveUI{mw: mw, title: what, who: whoText(req.Viewer, req.Remote), count: count, audioCB: audioCB, accept: accept, reject: reject}
+	a.approve = ui
 	finish := func(r session.ApproveResult) {
 		if done {
 			return
 		}
 		done = true
 		answer(r)
+		if a.approve == ui {
+			a.approve = nil
+		}
 		mw.Close()
 	}
 	update := func() {
@@ -163,6 +168,9 @@ func (a *App) showApprovePrompt(req session.ApproveRequest, res chan<- session.A
 	})
 	reject.Clicked().Attach(func() { finish(session.ApproveReject) })
 	mw.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
+		if a.approve == ui {
+			a.approve = nil
+		}
 		if !done {
 			done = true
 			answer(session.ApproveReject)
@@ -195,6 +203,12 @@ func (a *App) showApprovePrompt(req session.ApproveRequest, res chan<- session.A
 		applyFontTree(mw, a.bodyFont)
 		title.SetFont(a.titleFont)
 	}
+	if Headless && ApproveHook != nil {
+		// v2.0: the Wails page shows the prompt (bridge_files.go).
+		go ApproveHook()
+		a.logf("连接请求：%s %s，等待接受", strings.ReplaceAll(whoText(req.Viewer, req.Remote), "\n", " · "), what)
+		return
+	}
 	centerOnScreen(mw)
 	setTopmost(mw.Handle(), true)
 	mw.Show()
@@ -217,6 +231,7 @@ type hostPanel struct {
 	dur      *walk.Label
 	viewOnly *walk.CheckBox
 	audio    *walk.CheckBox
+	kick     *walk.PushButton
 	since    time.Time
 	stop     chan struct{}
 	remote   string
@@ -279,6 +294,9 @@ func (a *App) closeHostPanel() {
 	if !p.mw.IsDisposed() {
 		p.mw.Close()
 	}
+	if Headless && PanelHook != nil {
+		go PanelHook(false)
+	}
 }
 
 func (a *App) newHostPanel(host panelHost, v session.ViewerInfo, remote string) (*hostPanel, error) {
@@ -330,6 +348,7 @@ func (a *App) newHostPanel(host panelHost, v session.ViewerInfo, remote string) 
 	_, _ = walk.NewHSpacer(row)
 	kick, _ := walk.NewPushButton(row)
 	kick.SetText("断开")
+	p.kick = kick
 	_ = kick.SetMinMaxSize(walk.Size{Width: 72}, walk.Size{Width: 90})
 
 	p.viewOnly.CheckedChanged().Attach(func() { host.SetViewOnly(p.viewOnly.Checked()) })
@@ -370,6 +389,11 @@ func (a *App) newHostPanel(host panelHost, v session.ViewerInfo, remote string) 
 
 	if a.theme.modern {
 		applyFontTree(mw, a.bodyFont)
+	}
+	if Headless && PanelHook != nil {
+		// v2.0: the Wails page shows the panel (bridge_files.go).
+		go PanelHook(true)
+		return p, nil
 	}
 	setToolWindow(mw.Handle())
 	keepUnfocused(mw.Handle(), func(m string) { a.logf("%s", m) })

@@ -51,6 +51,10 @@ Go 语言及标准库 —— BSD-3-Clause
 各组件许可证全文见其项目主页；本程序完整源代码见 GitHub。`
 
 func (a *App) openAbout() {
+	if Headless && OpenAboutHook != nil {
+		go OpenAboutHook()
+		return
+	}
 	dlg, err := walk.NewDialog(a.mw)
 	if err != nil {
 		return

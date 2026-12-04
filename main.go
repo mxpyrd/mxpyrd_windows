@@ -22,6 +22,7 @@ import (
 	"mxpyrd/internal/platform/mfcodec"
 	"mxpyrd/internal/service"
 	"mxpyrd/internal/ui"
+	"mxpyrd/internal/wailsui"
 )
 
 // version is injected at build time with -ldflags "-X main.version=1.0.0".
@@ -140,7 +141,7 @@ func main() {
 	walk.App().SetOrganizationName("mxpyrd")
 	walk.App().SetProductName("墨雪飘影远程")
 
-	app, err := ui.New(ui.Options{
+	opts := ui.Options{
 		Version:     version,
 		AutoHost:    *autoHost,
 		Port:        *port,
@@ -155,13 +156,40 @@ func main() {
 		Token:       *token,
 		STUN:        *stunServers,
 		PrevCrashes: prevCrashes,
-	})
-	if err != nil {
-		walk.MsgBox(nil, "启动失败", err.Error(), walk.MsgBoxIconError)
-		return
 	}
 
-	app.Run()
+	// v2.0: walk (sessions, file transfer, log, host panel…) runs on its
+	// own OS thread with the old main window hidden; Wails owns the main
+	// thread and draws the main window, settings and tray.
+	ui.Headless = true
+	type started struct {
+		app *ui.App
+		err error
+	}
+	ch := make(chan started, 1)
+	done := make(chan struct{})
+	go func() {
+		runtime.LockOSThread()
+		defer close(done)
+		app, err := ui.New(opts)
+		ch <- started{app, err}
+		if err == nil {
+			app.Run()
+		}
+	}()
+	st := <-ch
+	if st.err != nil {
+		walk.MsgBox(nil, "启动失败", st.err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	if !wailsui.Available() {
+		// No WebView2 runtime: the classic window, everything still works.
+		st.app.UIShowClassic()
+	} else if err := wailsui.Run(st.app, done); err != nil {
+		// No WebView2 (or it failed): fall back to the classic window.
+		st.app.UIShowClassic()
+	}
+	<-done
 }
 
 // manageService handles -install-service / -uninstall-service. Without
