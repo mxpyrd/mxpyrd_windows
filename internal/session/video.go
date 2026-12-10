@@ -329,7 +329,28 @@ var videoBitrateTable = []struct {
 const (
 	videoMinKbps = 300
 	videoMaxKbps = 50000
+	// videoMaxKbpsHD is the ceiling while 局域网高清模式 is on (v2.2).
+	videoMaxKbpsHD = 100000
 )
+
+// LanHDSteps are the 局域网高清模式 slider stops in Mbps (0 = off).
+var LanHDSteps = []int{0, 10, 15, 20, 30, 50, 80, 100}
+
+// isLANConn reports whether raw is a plain LAN TCP connection (IP
+// connect), not a P2P or relay transport connection.
+func isLANConn(raw interface{}) bool {
+	_, hasPath := raw.(interface{ Path() string })
+	return raw != nil && !hasPath
+}
+
+// lanHDTarget is the 局域网高清模式 encoder target: the viewer's bitrate,
+// still lowered by QoS (ratio below 1) when the link cannot keep up.
+func lanHDTarget(mbps int, ratio float64) int {
+	if ratio > 1 {
+		ratio = 1
+	}
+	return qClamp(int(float64(mbps)*1000*ratio+0.5), videoMinKbps, videoMaxKbpsHD)
+}
 
 // videoBaseKbps is the balanced bitrate for a w x h picture.
 func videoBaseKbps(w, h int) float64 {

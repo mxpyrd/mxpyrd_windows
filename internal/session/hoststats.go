@@ -37,6 +37,18 @@ type HostStats struct {
 	EncodeMs  float64 `json:"em"` // average encode time per frame
 	Encoded   float64 `json:"ef"` // frames encoded per second
 	Backend   string  `json:"b,omitempty"`
+
+	// 局域网高清模式 (v2.2 / v1.31): HD is the Mbps in effect; HDNo is the
+	// Mbps the viewer asked for when it is not in effect (not a plain LAN
+	// connection, or no video encoder).
+	HD   int `json:"hd,omitempty"`
+	HDNo int `json:"hdn,omitempty"`
+}
+
+// CapturePathReporter is an optional ScreenSource extension: the capture
+// path that produced the last frame (DXGI 桌面复制 / GDI BitBlt …).
+type CapturePathReporter interface {
+	CapturePath() string
 }
 
 func encodeHostStats(s HostStats) []byte {

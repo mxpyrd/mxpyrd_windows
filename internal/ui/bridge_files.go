@@ -297,7 +297,7 @@ func (a *App) UIApproveState() (UIApproveState, error) {
 }
 
 func clickButton(b *walk.PushButton) {
-	b.WndProc(b.Handle(), win.WM_COMMAND, uintptr(win.BN_CLICKED)<<16, 0)
+	b.WndProc(b.Handle(), win.WM_COMMAND, uintptr(win.BN_CLICKED)<<16, uintptr(b.Handle()))
 }
 
 // UIApprove answers the connect prompt.
@@ -367,7 +367,10 @@ func (a *App) UIPanelAction(action string, on bool) {
 				p.audio.SetChecked(on)
 			}
 		case "kick":
-			if p.kick != nil {
+			a.logf("连接浮窗：本机用户点了断开")
+			if p.host != nil {
+				go p.host.Kick()
+			} else if p.kick != nil {
 				clickButton(p.kick)
 			}
 		}

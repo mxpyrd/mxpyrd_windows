@@ -183,6 +183,16 @@ main{padding:20px 22px;overflow:auto;min-height:0}
 .sel2::after{content:"";position:absolute;right:13px;top:50%;margin-top:-6px;width:7px;height:7px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg);pointer-events:none}
 .sel2 select:focus{border-color:var(--blue)}
 .sel2 option{background:#182238}
+.dd2{display:flex;align-items:center;height:34px;border-radius:8px;border:1px solid var(--line);background:#111a2c;color:var(--text);padding:0 30px 0 10px;cursor:pointer;outline:none}
+.dd2 .cur{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dd2:focus,.dd2.open{border-color:var(--blue)}
+.dd2 .ddl{display:none;position:absolute;left:-1px;right:-1px;top:calc(100% + 4px);z-index:50;max-height:260px;overflow-y:auto;background:var(--panel2);border:1px solid var(--line2);border-radius:9px;padding:4px;box-shadow:0 12px 28px rgba(0,0,0,.45)}
+.dd2 .ddl.up{top:auto;bottom:calc(100% + 4px)}
+.dd2.open .ddl{display:block}
+.dd2 .ddo{padding:7px 10px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--sub)}
+.dd2 .ddo:hover{background:rgba(90,169,245,.14);color:var(--text)}
+.dd2 .ddo.on{color:var(--blue)}
+.dd2 .ddl::-webkit-scrollbar{width:8px}.dd2 .ddl::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
 .ed{flex:1;min-width:200px;height:34px;border-radius:8px;border:1px solid var(--line);background:#111a2c;padding:0 10px;outline:none;-webkit-user-select:text;user-select:text}
 .ed.narrow{flex:0 0 64px;min-width:0;text-align:center}
 .ed:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(90,169,245,.15)}
@@ -298,3 +308,23 @@ body.file-drop-target-active .fp{border-color:var(--blue);box-shadow:0 0 0 2px r
 .ntc.warn h4 i{width:22px;height:22px;display:grid;place-items:center;font-style:normal;font-weight:700;color:#fff;font-size:13px}
 .ntc.warn h4 i::after{content:'!'}
 @keyframes shake{0%,100%{transform:none}20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
+
+/* v2.2 settings slider (局域网高清模式) */
+.sld{flex:1;display:flex;align-items:center;min-width:200px;max-width:340px}
+.sld.dis{opacity:.45;pointer-events:none}
+.rg{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;outline:none;cursor:pointer;
+ background:linear-gradient(to right,var(--blue) 0,var(--blue) var(--p,0%),var(--line) var(--p,0%),var(--line) 100%)}
+.rg::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid var(--blue);box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.sld+.lb{min-width:64px;font-variant-numeric:tabular-nums}
+
+/* v2.2 test5: button menu on the settings page (系统服务「管理…」) */
+.bmenu{position:fixed;z-index:80;min-width:240px;max-width:420px;background:var(--panel2);border:1px solid var(--line2);border-radius:9px;padding:4px;box-shadow:0 12px 28px rgba(0,0,0,.45)}
+.bmenu .bmo{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:6px;white-space:nowrap;color:var(--sub);cursor:pointer}
+.bmenu .bmo:hover{background:rgba(90,169,245,.14);color:var(--text)}
+.bmenu .bmo.on{color:var(--text)}
+.bmenu .ck2{display:inline-block;width:14px;color:var(--blue)}
+
+/* v2.2 test7: 「管理…」 dropdown: fixed width, list wider than the box */
+.sel2.dmenu{flex:0 0 auto;min-width:0;width:110px}
+.dd2.dmenu .ddl{right:auto;min-width:320px}
+.dd2.dmenu .ck2{display:inline-block;width:16px;color:var(--blue)}

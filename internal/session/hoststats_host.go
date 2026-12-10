@@ -1,6 +1,9 @@
 package session
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type statsInput struct {
 	nativeW, nativeH int
@@ -32,11 +35,34 @@ func (h *Host) sendStats(hs *hostSession, vs *hostVideo, in statsInput) {
 	if in.native {
 		s.Backend = "DXGI"
 	}
+	// v2.2: name the path that really captured the frame. Before, DXGI
+	// without driver dirty rectangles (VMs, basic display drivers) showed
+	// as GDI because the label followed the dirty-rect source.
+	if pr, ok := h.src.(CapturePathReporter); ok {
+		switch p := pr.CapturePath(); {
+		case strings.HasPrefix(p, "DXGI"):
+			s.Backend = "DXGI"
+			if !in.native {
+				s.Backend = "DXGI（驱动不报变化区域，CPU 比对）"
+			}
+		case strings.Contains(p, "DXGI 无首帧"):
+			s.Backend = "GDI（DXGI 暂无画面）"
+		case p != "":
+			s.Backend = "GDI"
+		}
+	}
 	if in.elapsed > 0 {
 		s.Encoded = float64(encN) / in.elapsed.Seconds()
 	}
 	on, _, excess, ratio := hs.qos.status()
 	s.QoS, s.QueueMs, s.Ratio = on, excess, ratio
+	if hd := int(hs.lanHDMbps.Load()); hd > 0 {
+		if vs.active() && isLANConn(hs.conn.raw) {
+			s.HD = hd
+		} else {
+			s.HDNo = hd
+		}
+	}
 	if vs.active() {
 		s.Codec = CodecName(vs.codec)
 		if vs.enc != nil {

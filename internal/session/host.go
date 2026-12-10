@@ -179,6 +179,7 @@ type hostSession struct {
 	jpegQuality     atomic.Int32
 	fps             atomic.Int32
 	maxKbps         atomic.Int32 // viewer's bitrate cap, 0 = automatic
+	lanHDMbps       atomic.Int32 // viewer's 局域网高清模式 bitrate, 0 = off (v2.2)
 	needFull        atomic.Bool
 	viewOnly        atomic.Bool // the host's user switched this viewer to watch only
 	monitor         atomic.Int32
@@ -864,6 +865,16 @@ func (h *Host) readLoop(hs *hostSession) {
 			hs.fps.Store(int32(s.FPS))
 			oldKbps := int(hs.maxKbps.Load())
 			hs.maxKbps.Store(int32(s.MaxKbps))
+			if old := int(hs.lanHDMbps.Swap(int32(s.LanHDMbps))); old != s.LanHDMbps {
+				switch {
+				case s.LanHDMbps == 0:
+					h.logf("控制端局域网高清模式：关")
+				case isLANConn(hs.conn.raw):
+					h.logf("控制端局域网高清模式：%d Mbps（局域网直连，生效）", s.LanHDMbps)
+				default:
+					h.logf("控制端局域网高清模式：%d Mbps（当前不是局域网直连，不生效）", s.LanHDMbps)
+				}
+			}
 			hs.qos.resetRatio()
 			if oldWidth != s.MaxWidth || oldQuality != s.Quality {
 				hs.needFull.Store(true)

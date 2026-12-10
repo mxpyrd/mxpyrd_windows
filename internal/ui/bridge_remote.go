@@ -57,6 +57,7 @@ type UIRemoteState struct {
 	StatusTip string           `json:"statusTip"`
 	State     string           `json:"state"`
 	Notice    UINotice         `json:"notice"`
+	Menu      *UIRemoteMenu    `json:"menu,omitempty"`
 }
 
 func colorState(text string, c walk.Color) string {
@@ -123,6 +124,10 @@ func (a *App) UIRemoteState() (UIRemoteState, error) {
 		}
 		st.Open = true
 		st.Notice = a.notices["remote"]
+		if m.menu != nil && !m.menu.done {
+			mc := m.menu.UIRemoteMenu
+			st.Menu = &mc
+		}
 		cur := -1
 		if m.tabs != nil {
 			cur = m.tabs.CurrentIndex()
@@ -173,6 +178,20 @@ func (a *App) UIRemoteAction(action string, idx int, id string, x, y int) {
 		case "close":
 			if idx >= 0 && idx < len(m.pages) {
 				m.closeTab(m.pages[idx], "", colorIdle)
+			}
+		case "copystatus":
+			// v2.2: 状态栏左键单击复制 (as the classic status badge).
+			cur := m.tabs.CurrentIndex()
+			if cur < 0 || cur >= len(m.pages) {
+				return
+			}
+			t := m.pages[cur]
+			s := t.statusTip
+			if s == "" {
+				s = t.statusText
+			}
+			if s != "" {
+				_ = platform.NewClipboard().SetText(s)
 			}
 		case "closeall":
 			m.app.logf("会话窗口关闭：断开所有会话并关闭窗口")
@@ -363,7 +382,7 @@ func (m *sessionManager) disposeScreen(t *remoteTab) {
 }
 
 // showMenuAt opens a toolbar menu under the page's button.
-func (m *sessionManager) showMenuAt(items []string, checked int) int {
+func (m *sessionManager) showMenuAt(items []string, checked int, then func(int)) {
 	owner := m.host
 	if cur := m.tabs.CurrentIndex(); cur >= 0 && cur < len(m.pages) && m.pages[cur].screen != nil {
 		owner = m.pages[cur].screen.Handle()
@@ -374,11 +393,18 @@ func (m *sessionManager) showMenuAt(items []string, checked int) int {
 		winapi.GetCursorPos(&p)
 		x, y = p.X, p.Y
 	}
+	if m.host != 0 && remoteMode() {
+		m.htmlMenuOpen(items, checked, then)
+		return
+	}
 	if m.hook != nil {
 		m.hook.SetSuspended(true)
-		defer m.hook.SetSuspended(false)
 	}
-	return platform.ShowPopupMenuAt(owner, x, y, items, checked)
+	idx := platform.ShowPopupMenuAt(owner, x, y, items, checked)
+	if m.hook != nil {
+		m.hook.SetSuspended(false)
+	}
+	then(idx)
 }
 
 // styleVisible is the control's own visible flag (walk's Visible() is

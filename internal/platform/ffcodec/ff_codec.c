@@ -751,6 +751,7 @@ int ff_dec_is_hw(FFDec *d) {
 
 void ff_dec_close(FFDec *d) {
     if (!d) return;
+    if (d->r && d->ctx && d->ctx->hw_frames_ctx) ff_render_forget(d->r, d->ctx->hw_frames_ctx);
     avcodec_free_context(&d->ctx);
     av_buffer_unref(&d->hwdev);
     av_frame_free(&d->sw);
@@ -1223,6 +1224,10 @@ converted:
                                                   (ID3D11Resource *)g->mid, 0, NULL);
     }
 send:;
+    /* This device never presents, so nothing else flushes it: without this
+     * the views created above for each frame pile up (deferred destruction)
+     * until the driver's command buffer happens to fill (v2.1.1). */
+    ID3D11DeviceContext_Flush(g->ctx);
     AVFrame *f = g->nv12;
     if (g->qsvframes) {
         av_frame_unref(g->mapped);

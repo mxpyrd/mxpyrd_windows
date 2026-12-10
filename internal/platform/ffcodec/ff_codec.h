@@ -20,6 +20,9 @@ void ff_render_redraw(FFRender *r);
 int ff_render_failed(FFRender *r, char *why, int cap);
 struct AVBufferRef *ff_render_device(FFRender *r);
 int ff_render_frame(FFRender *r, struct AVFrame *f);
+/* Drops the kept picture when it belongs to frames (a closing decoder's
+ * pool), so the pool is freed with the decoder. */
+void ff_render_forget(FFRender *r, struct AVBufferRef *frames);
 
 /* full_chroma asks for 4:4:4 (v1.25 "true colour": NVENC from BGRA, libx264
  * from YUV444P); *is444 says whether the encoder runs that way.

@@ -27,11 +27,15 @@ function item(it){const dis=it.enabled?'':' dis';const tip=it.tip?` title="${esc
  switch(it.kind){
  case 'label':return `<span class="lb${dis}"${tip}>${esc(it.text.replace(/：$/,''))}</span>`;
  case 'check':return `<label class="ck${dis}"${tip} data-id="${it.id}" data-v="${it.checked}"><span class="sw ${it.checked?'on':''}"></span><span>${esc(it.text)}</span></label>`;
- case 'combo':return `<span class="sel2${dis}"${tip}><select data-id="${it.id}">${(it.items||[]).map((o,i)=>`<option value="${i}" ${i===it.index?'selected':''}>${esc(o)}</option>`).join('')}</select></span>`;
+ case 'combo':{const its=it.items||[];// v2.2: own dropdown list (the native <select> list ignored the dark style)
+  return `<span class="sel2 dd2${dis}"${tip} data-id="${it.id}" data-i="${it.index}" tabindex="0"><span class="cur">${esc(its[it.index]??'')}</span><div class="ddl">${its.map((o,i)=>`<div class="ddo${i===it.index?' on':''}" data-i="${i}">${esc(o)}</div>`).join('')}</div></span>`}
+ case 'menu':{const its=it.items||[];// v2.2 test7: a button with a list (系统服务「管理…」), drawn like the dropdowns
+  return `<span class="sel2 dd2 dmenu${dis}"${tip} data-id="${it.id}" data-i="-1" data-menu="1" tabindex="0"><span class="cur">${esc(it.text)}</span><div class="ddl">${its.map((o,i)=>`<div class="ddo${i===it.index?' on':''}" data-i="${i}"><span class="ck2">${i===it.index?'✓':''}</span>${esc(o)}</div>`).join('')}</div></span>`}
  case 'edit':return `<input class="ed${it.narrow?' narrow':''}${dis}"${tip} data-id="${it.id}" type="${it.password?'password':'text'}" value="${esc(it.text)}" placeholder="${esc(it.cue)}" spellcheck="false">`;
  case 'button':if(!it.text&&/密码/.test(it.tip||'')){const sl=/隐藏/.test(it.tip);// eye button (an icon on the walk side)
   return `<button class="btn sb eye${dis}"${tip} data-id="${it.id}" style="min-width:34px;padding:0 8px"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="vertical-align:middle"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${sl?'<path d="M4 4l16 16"/>':''}</svg></button>`}
   return `<button class="btn sb${dis}"${tip} data-id="${it.id}">${esc(it.text)}</button>`;
+ case 'slider':return `<span class="sld${dis}"${tip}><input type="range" class="rg" data-id="${it.id}" min="${it.min||0}" max="${it.max||0}" step="1" value="${it.index}" data-items="${esc(JSON.stringify(it.items||[]))}"></span>`;
  }return ''}
 function draw(){
  side();const p=form.pages[cur];let h='',open=false;
@@ -46,15 +50,40 @@ function draw(){
  const pane=$('pane'),top=pane.scrollTop;pane.innerHTML=`<h1 style="font-size:18px;font-weight:600;margin-bottom:14px">${esc(p.title)}</h1>`+h;pane.scrollTop=top;
  $('err').textContent=form.err||'';$('cfg').textContent=form.cfgPath?('配置文件：'+form.cfgPath):'';$('cfg').title=form.cfgPath||'';
  pane.querySelectorAll('.ck').forEach(el=>el.onclick=()=>set(+el.dataset.id,el.dataset.v==='true'?'false':'true'));
- pane.querySelectorAll('select').forEach(el=>el.onchange=()=>set(+el.dataset.id,el.value));
+ pane.querySelectorAll('.dd2').forEach(el=>{
+  el.onclick=e=>{const o=e.target.closest('.ddo');if(o){closeDD();if(el.dataset.menu)pick(+el.dataset.id,+o.dataset.i);else if(o.dataset.i!==el.dataset.i)set(+el.dataset.id,o.dataset.i);return}
+   const was=el.classList.contains('open');closeDD();if(!was){el.classList.add('open');const l=el.querySelector('.ddl'),r=el.getBoundingClientRect(),pr=pane.getBoundingClientRect();
+    l.classList.toggle('up',r.bottom+Math.min(l.scrollHeight,260)+8>pr.bottom&&r.top-pr.top>pr.bottom-r.bottom);const on=l.querySelector('.on');if(on)l.scrollTop=on.offsetTop-l.clientHeight/2}};
+  el.onkeydown=e=>{const n=el.querySelectorAll('.ddo').length;let i=+el.dataset.i;
+   if((e.key==='ArrowDown'||e.key==='ArrowUp')&&!el.dataset.menu){e.preventDefault();i=Math.max(0,Math.min(n-1,i+(e.key==='ArrowDown'?1:-1)));if(i!==+el.dataset.i)set(+el.dataset.id,String(i))}
+   else if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click()}
+   else if(e.key==='Escape'&&el.classList.contains('open')){e.stopPropagation();closeDD()}}});
  pane.querySelectorAll('input.ed').forEach(el=>el.onchange=()=>set(+el.dataset.id,el.value));
- pane.querySelectorAll('button.sb').forEach(el=>el.onclick=async()=>{await flushEdits();const f=await C('SettingsClick',+el.dataset.id);if(f){form=f;draw()}});
+ pane.querySelectorAll('input.rg').forEach(el=>{const its=JSON.parse(el.dataset.items||'[]');const paint=()=>{const p=(el.value-el.min)/((el.max-el.min)||1)*100;el.style.setProperty('--p',p+'%');const lb=el.closest('.srow').querySelectorAll('.lb');const v=lb[lb.length-1];if(v&&its[el.value]!=null)v.textContent=its[el.value]};paint();el.oninput=paint;el.onchange=()=>set(+el.dataset.id,el.value)});
+ pane.querySelectorAll('button.sb').forEach(el=>el.onclick=async()=>{if(form.menu&&form.menu.btn===+el.dataset.id){pickBM(-1);return}if(form.menu)await pickBM(-1);await flushEdits();const f=await C('SettingsClick',+el.dataset.id);if(f){form=f;draw()}});
+  drawBM();
 }
+// v2.2 test5: a button's menu (系统服务「管理…」) drawn here, under the button.
+function drawBM(){document.querySelectorAll('.bmenu').forEach(x=>x.remove());const m=form.menu;if(!m)return;
+ const b=document.querySelector(`button.sb[data-id="${m.btn}"]`);if(!b){pickBM(-1);return}
+ const d=document.createElement('div');d.className='bmenu';
+ d.innerHTML=m.items.map((o,i)=>`<div class="bmo${i===m.checked?' on':''}" data-i="${i}"><span class="ck2">${i===m.checked?'✓':''}</span>${esc(o)}</div>`).join('');
+ document.body.appendChild(d);const r=b.getBoundingClientRect();let top=r.bottom+4;if(top+d.offsetHeight>innerHeight-8)top=Math.max(8,r.top-4-d.offsetHeight);
+ d.style.left=Math.max(8,Math.min(r.left,innerWidth-d.offsetWidth-8))+'px';d.style.top=top+'px';
+ d.onmousedown=e=>e.stopPropagation();d.onclick=e=>{const o=e.target.closest('.bmo');if(o)pickBM(+o.dataset.i)}}
+let bmBusy=false;
+async function pickBM(i){if(bmBusy||!form.menu)return;bmBusy=true;form.menu=null;document.querySelectorAll('.bmenu').forEach(x=>x.remove());
+ try{const f=await C('SettingsMenu',i);if(f){form=f;draw()}}finally{bmBusy=false}}
+document.addEventListener('mousedown',e=>{if(form&&form.menu&&!e.target.closest('.bmenu')&&!e.target.closest('button.sb'))pickBM(-1)});
+window.addEventListener('blur',()=>{if(form&&form.menu)pickBM(-1)});
+function closeDD(){document.querySelectorAll('.dd2.open').forEach(x=>x.classList.remove('open'))}
+document.addEventListener('mousedown',e=>{if(!e.target.closest('.dd2'))closeDD()});
 async function flushEdits(){for(const el of $('pane').querySelectorAll('input.ed')){if(el.value!==el.defaultValue){const f=await C('SettingsSet',+el.dataset.id,el.value);if(f)form=f}}}
+async function pick(id,i){const f=await C('SettingsMenuPick',id,i);if(f){form=f;draw()}}
 async function set(id,v){const f=await C('SettingsSet',id,v);if(f){form=f;draw()}}
 async function save(){await flushEdits();const b=$('save');b.disabled=true;const msg=await C('SettingsSave');b.disabled=false;if(msg){$('err').textContent=msg}}
 function cancel(){C('SettingsCancel')}
-document.addEventListener('keydown',e=>{if(e.key==='Escape')cancel()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(form&&form.menu){pickBM(-1);return}if(document.querySelector('.dd2.open')){closeDD();return}cancel()}});
 document.addEventListener('contextmenu',e=>{if(!e.target.closest('input'))e.preventDefault()});
 import('/wails/runtime.js').then(async m=>{rt=m;m.WML.Reload();const f=await C('SettingsLoad');if(f){form=f;draw()}}).catch(()=>{
  form={cfgPath:'C:\\mxpy_rd\\mxpy_rd_config.ini',err:'',pages:[{title:'通用',rows:[{items:[{id:1,kind:'check',text:'打开程序即可被连接',checked:true,enabled:true}]},{items:[{id:2,kind:'label',text:'系统服务：',enabled:true},{id:3,kind:'button',text:'管理…',enabled:true},{id:4,kind:'label',text:'未安装（临时服务未开启）',enabled:true}]},{items:[{id:5,kind:'label',text:'日志：保留',enabled:true},{id:6,kind:'edit',text:'14',narrow:true,enabled:true},{id:7,kind:'label',text:'天，目录最多',enabled:true},{id:8,kind:'edit',text:'200',narrow:true,enabled:true},{id:9,kind:'label',text:'MB（启动时清理）',enabled:true},{id:10,kind:'button',text:'打开目录',enabled:true}]}]},

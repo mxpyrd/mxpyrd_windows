@@ -40,6 +40,12 @@ type sessionManager struct {
 	host         winapi.HWND
 	area         [4]int32
 	menuX, menuY int32
+	// v2.2 test4 (menu_html_windows.go): the toolbar menu the page draws.
+	menu    *htmlMenu
+	menuSeq int
+	holed   bool
+	chainPt winapi.POINT // where a menu chosen from a menu opens (test5)
+	chainOK bool
 }
 
 func newSessionManager(app *App) *sessionManager {
@@ -268,7 +274,11 @@ func (m *sessionManager) disconnectAll() {
 // closeWindow disconnects everything and destroys the session window. A new
 // one is created by the next connection.
 func (m *sessionManager) closeWindow() {
+	m.closeHTMLMenu()
 	m.disconnectAll()
+	for _, t := range m.pages {
+		t.screen.closeGPU()
+	}
 	if m.hook != nil {
 		m.hook.SetTarget(0)
 	}
@@ -295,6 +305,7 @@ func (m *sessionManager) closeWindow() {
 // queued, because walk can panic disposing a page with a layout pending.
 func (m *sessionManager) destroyPage(t *remoteTab) {
 	if t.screen != nil {
+		t.screen.closeGPU()
 		t.screen.releaseBack()
 	}
 	page := t.page
@@ -322,6 +333,7 @@ func (m *sessionManager) destroyPage(t *remoteTab) {
 // never inside a handler of a control on the page being removed.
 func (m *sessionManager) closeTab(t *remoteTab, msg string, color walk.Color) {
 	m.ui(func() {
+		m.closeHTMLMenu()
 		idx := -1
 		for i, p := range m.pages {
 			if p == t {
@@ -448,13 +460,14 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 	tab.quality = 2
 	tab.updateQualityText()
 	tab.onQuality = attachClick(tab.qualityBtn, func() {
-		idx := tab.mgr.showMenu(tab.menuAnchor(tab.qualityBtn), qualityNames, tab.quality)
-		if idx < 0 {
-			return
-		}
-		tab.quality = idx
-		tab.updateQualityText()
-		tab.sendStream()
+		tab.mgr.showMenu(tab.menuAnchor(tab.qualityBtn), qualityNames, tab.quality, func(idx int) {
+			if idx < 0 {
+				return
+			}
+			tab.quality = idx
+			tab.updateQualityText()
+			tab.sendStream()
+		})
 	})
 
 	resNames := make([]string, len(resolutionChoices))
@@ -466,13 +479,14 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 	tab.resIndex = 1
 	tab.updateResText()
 	tab.onRes = attachClick(tab.resBtn, func() {
-		idx := tab.mgr.showMenu(tab.menuAnchor(tab.resBtn), resNames, tab.resIndex)
-		if idx < 0 {
-			return
-		}
-		tab.resIndex = idx
-		tab.updateResText()
-		tab.sendStream()
+		tab.mgr.showMenu(tab.menuAnchor(tab.resBtn), resNames, tab.resIndex, func(idx int) {
+			if idx < 0 {
+				return
+			}
+			tab.resIndex = idx
+			tab.updateResText()
+			tab.sendStream()
+		})
 	})
 
 	fpsNames := make([]string, len(fpsChoices))
@@ -484,13 +498,14 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 	tab.fps = 60
 	tab.updateFPSText()
 	tab.onFPS = attachClick(tab.fpsBtn, func() {
-		idx := tab.mgr.showMenu(tab.menuAnchor(tab.fpsBtn), fpsNames, tab.fps)
-		if idx < 0 || idx >= len(fpsChoices) {
-			return
-		}
-		tab.fps = fpsChoices[idx]
-		tab.updateFPSText()
-		tab.sendStream()
+		tab.mgr.showMenu(tab.menuAnchor(tab.fpsBtn), fpsNames, tab.fps, func(idx int) {
+			if idx < 0 || idx >= len(fpsChoices) {
+				return
+			}
+			tab.fps = fpsChoices[idx]
+			tab.updateFPSText()
+			tab.sendStream()
+		})
 	})
 
 	kbpsNames := make([]string, len(kbpsChoices))
@@ -501,6 +516,7 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 	tab.kbpsBtn.SetVisible(false)
 	tab.kbpsBtn.SetToolTipText("码率上限：自动 = 按分辨率和画质自动定，网络差时自动往下调；选一个值则不超过它（网络差时仍会往下调）。选择会记住，作为以后连接的默认值")
 	tab.maxKbps = m.defaultMaxKbps()
+	tab.lanHD = m.app.lanHDMbps
 	tab.updateKbpsText()
 	tab.onKbps = attachClick(tab.kbpsBtn, func() {
 		cur := -1
@@ -509,17 +525,18 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 				cur = i
 			}
 		}
-		idx := tab.mgr.showMenu(tab.menuAnchor(tab.kbpsBtn), kbpsNames, cur)
-		if idx < 0 || idx >= len(kbpsChoices) {
-			return
-		}
-		tab.maxKbps = kbpsChoices[idx]
-		tab.updateKbpsText()
-		tab.sendStream()
-		if m.app.fileCfg != nil {
-			_ = m.app.fileCfg.set("client", "max_mbps", strconv.Itoa(tab.maxKbps/1000))
-		}
-		m.app.logf("码率上限：%s", kbpsLabel(tab.maxKbps))
+		tab.mgr.showMenu(tab.menuAnchor(tab.kbpsBtn), kbpsNames, cur, func(idx int) {
+			if idx < 0 || idx >= len(kbpsChoices) {
+				return
+			}
+			tab.maxKbps = kbpsChoices[idx]
+			tab.updateKbpsText()
+			tab.sendStream()
+			if m.app.fileCfg != nil {
+				_ = m.app.fileCfg.set("client", "max_mbps", strconv.Itoa(tab.maxKbps/1000))
+			}
+			m.app.logf("码率上限：%s", kbpsLabel(tab.maxKbps))
+		})
 	})
 
 	// v1.19 remote sound: on / off for this tab, takes effect at once.
@@ -831,18 +848,28 @@ func (m *sessionManager) closeActiveTab() {
 // showMenu opens the native dropdown menu for a toolbar button. The keyboard
 // hook is suspended while the menu is open so arrow keys / Esc reach the menu
 // instead of being forwarded to the remote computer.
-func (m *sessionManager) showMenu(anchor *walk.PushButton, items []string, checked int) int {
+//
+// then gets the chosen index (-1 when cancelled). With the page-drawn menu
+// (new interface) showMenu returns at once and then runs later, when the
+// page answers; the walk thread must keep running its own message loop
+// meanwhile, or every call the page makes (state, the answer itself)
+// waits behind the open menu — v2.2.0-test4 hung exactly like that.
+func (m *sessionManager) showMenu(anchor *walk.PushButton, items []string, checked int, then func(int)) {
 	if m.win == nil || anchor == nil {
-		return -1
+		return
 	}
 	if remoteMode() && m.host != 0 {
-		return m.showMenuAt(items, checked)
+		m.showMenuAt(items, checked, then)
+		return
 	}
 	if m.hook != nil {
 		m.hook.SetSuspended(true)
-		defer m.hook.SetSuspended(false)
 	}
-	return platform.ShowPopupMenu(m.win.Handle(), anchor.Handle(), items, checked)
+	idx := platform.ShowPopupMenu(m.win.Handle(), anchor.Handle(), items, checked)
+	if m.hook != nil {
+		m.hook.SetSuspended(false)
+	}
+	then(idx)
 }
 
 func (m *sessionManager) setClipboardEnabled(enabled bool) {
@@ -924,6 +951,7 @@ type remoteTab struct {
 	fps          int
 	resIndex     int
 	maxKbps      int
+	lanHD        int // 局域网高清模式 Mbps when the tab opened (v2.2)
 
 	statsStop chan struct{}
 }
@@ -1029,6 +1057,7 @@ func (t *remoteTab) streamSettings() session.StreamSettings {
 	}
 	s.FPS = t.fps
 	s.MaxKbps = t.maxKbps
+	s.LanHDMbps = t.lanHD
 	return s
 }
 
@@ -1258,6 +1287,12 @@ func (t *remoteTab) startStats(client *session.Client) {
 							line = al + " · " + line
 						}
 					}
+					if hl, ht := lanHDNote(t.lanHD, stats); ht != "" {
+						tip += "\n" + ht
+						if hl != "" {
+							line = hl + " · " + line
+						}
+					}
 					if f, ok := client.HostFeatures(); ok {
 						t.lockAvail = f&session.FeatureLock != 0
 						t.setMobile(f&session.FeatureMobile != 0)
@@ -1384,10 +1419,11 @@ func (t *remoteTab) showViewMenu() {
 		items = append(items, t.monitorBtn.Text()+"（点击切换下一个）")
 		actions = append(actions, t.cycleMonitor)
 	}
-	idx := t.mgr.showMenu(t.viewBtn, items, -1)
-	if idx >= 0 && idx < len(actions) && actions[idx] != nil {
-		actions[idx]()
-	}
+	t.mgr.showMenu(t.viewBtn, items, -1, func(idx int) {
+		if idx >= 0 && idx < len(actions) && actions[idx] != nil {
+			actions[idx]()
+		}
+	})
 }
 
 func (t *remoteTab) showOpsMenu() {
@@ -1397,10 +1433,11 @@ func (t *remoteTab) showOpsMenu() {
 		items = append(items, "锁定对方电脑（Win+L）")
 		actions = append(actions, t.onLock)
 	}
-	idx := t.mgr.showMenu(t.opsBtn, items, -1)
-	if idx >= 0 && idx < len(actions) && actions[idx] != nil {
-		actions[idx]()
-	}
+	t.mgr.showMenu(t.opsBtn, items, -1, func(idx int) {
+		if idx >= 0 && idx < len(actions) && actions[idx] != nil {
+			actions[idx]()
+		}
+	})
 }
 
 // setMobile shows the phone buttons instead of 「操作 ▼」 for a phone host.
@@ -1427,4 +1464,23 @@ func (t *remoteTab) sendNavKey(vk uint16, extended bool) {
 	}
 	client.SendKey(session.KeyEvent{Down: true, VK: vk, Extended: extended})
 	client.SendKey(session.KeyEvent{Down: false, VK: vk, Extended: extended})
+}
+
+// lanHDNote says whether 局域网高清模式 is in effect: a short part for the
+// status line (only when it is) and a line for the status tooltip.
+func lanHDNote(want int, st session.Stats) (line, tip string) {
+	if want <= 0 {
+		return "", ""
+	}
+	if !st.HasHost {
+		return "", "局域网高清模式：等待对方回报"
+	}
+	h := st.Host
+	switch {
+	case h.HD > 0:
+		return fmt.Sprintf("高清 %d M", h.HD), fmt.Sprintf("局域网高清模式：已生效（目标 %d Mbps，被控端当前编码码率 %d kbps，网络跟不上时会自动下调）", h.HD, h.Kbps)
+	case h.HDNo > 0:
+		return "", fmt.Sprintf("局域网高清模式：未生效（%d Mbps；只在用 IP 直连局域网且用视频编码时生效，P2P / 中转 / JPEG 不生效）", h.HDNo)
+	}
+	return "", "局域网高清模式：未生效（对方版本不支持，需要新界面 v2.2 / 经典界面 v1.31 及以上）"
 }

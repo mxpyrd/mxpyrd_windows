@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="${1:-2.1.0}"
+VERSION="${1:-2.3.0}"
 OUT="${2:-dist}"
 
 if ! command -v go >/dev/null 2>&1; then

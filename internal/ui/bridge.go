@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/lxn/win"
 
 	"mxpyrd/internal/hostnet"
+	"mxpyrd/internal/platform"
 )
 
 // Headless keeps the walk main window hidden: the Wails shell
@@ -270,7 +272,7 @@ func FormattedID(id string) string { return hostnet.FormatID(id) }
 // validation and saving (applySettings).
 type SetItem struct {
 	ID       int      `json:"id"`
-	Kind     string   `json:"kind"` // label, section, check, combo, edit, button
+	Kind     string   `json:"kind"` // label, section, check, combo, edit, button, slider
 	Text     string   `json:"text"`
 	Checked  bool     `json:"checked,omitempty"`
 	Items    []string `json:"items,omitempty"`
@@ -280,6 +282,8 @@ type SetItem struct {
 	Cue      string   `json:"cue,omitempty"`
 	Tip      string   `json:"tip,omitempty"`
 	Narrow   bool     `json:"narrow,omitempty"`
+	Min      int      `json:"min,omitempty"` // slider
+	Max      int      `json:"max,omitempty"`
 }
 
 // SetRow is one line of controls.
@@ -298,6 +302,23 @@ type SetForm struct {
 	Pages   []SetPage `json:"pages"`
 	Err     string    `json:"err"`
 	CfgPath string    `json:"cfgPath"`
+	Menu    *SetMenu  `json:"menu,omitempty"`
+}
+
+// SetMenu is a button's dropdown the page draws (v2.2 test5): 系统服务
+// 「管理…」 used a native popup menu owned by the hidden walk window, which
+// often did not show at all and blocked the walk thread while it did.
+type SetMenu struct {
+	Btn     int      `json:"btn"`
+	Items   []string `json:"items"`
+	Checked int      `json:"checked"`
+}
+
+type setMenu struct {
+	btn     walk.Widget
+	items   []string
+	checked int
+	then    func(int)
 }
 
 type settingsSession struct {
@@ -306,6 +327,7 @@ type settingsSession struct {
 	titles []string
 	pages  []*walk.Composite
 	ids    map[int]walk.Widget
+	menu   *setMenu
 }
 
 func ownVisible(w walk.Widget) bool {
@@ -349,6 +371,18 @@ func (s *settingsSession) leaf(w walk.Widget) (SetItem, bool) {
 	case *walk.PushButton:
 		it.Kind = "button"
 		it.Text = v.Text()
+		if bm, ok := buttonMenus[v]; ok && bm.items != nil {
+			it.Kind = "menu"
+			it.Items, it.Index = bm.items()
+		}
+	case *walk.Slider:
+		it.Kind = "slider"
+		it.Min, it.Max, it.Index = v.MinValue(), v.MaxValue(), v.Value()
+		if fn := sliderLabels[v]; fn != nil {
+			for i := it.Min; i <= it.Max; i++ {
+				it.Items = append(it.Items, fn(i))
+			}
+		}
 	default:
 		return it, false
 	}
@@ -475,7 +509,74 @@ func (s *settingsSession) form(a *App) SetForm {
 	if a.fileCfg != nil {
 		f.CfgPath = a.fileCfg.path
 	}
+	if s.menu != nil {
+		for id, w := range s.ids {
+			if w == s.menu.btn {
+				f.Menu = &SetMenu{Btn: id, Items: s.menu.items, Checked: s.menu.checked}
+			}
+		}
+		if f.Menu == nil {
+			s.menu = nil
+		}
+	}
 	return f
+}
+
+// UISettingsMenuPick runs item idx of the dropdown button id (test7).
+func (a *App) UISettingsMenuPick(id, idx int) (SetForm, error) {
+	var f SetForm
+	err := a.call(10*time.Minute, func() {
+		s := a.setSess
+		if s == nil {
+			return
+		}
+		if b, ok := s.ids[id].(*walk.PushButton); ok && b.Enabled() {
+			if bm, ok := buttonMenus[b]; ok && bm.items != nil && bm.pick != nil {
+				items, _ := bm.items()
+				if idx >= 0 && idx < len(items) {
+					bm.pick(items[idx])
+				}
+			}
+		}
+		if a.setSess == s {
+			f = s.form(a)
+		}
+	})
+	return f, err
+}
+
+// UISettingsMenu answers the open button menu (idx -1 cancels) and returns
+// the form after the chosen action.
+func (a *App) UISettingsMenu(idx int) (SetForm, error) {
+	var f SetForm
+	err := a.call(10*time.Minute, func() {
+		s := a.setSess
+		if s == nil {
+			return
+		}
+		mm := s.menu
+		s.menu = nil
+		if mm != nil && mm.then != nil {
+			if idx < -1 || idx >= len(mm.items) {
+				idx = -1
+			}
+			mm.then(idx)
+		}
+		if a.setSess == s {
+			f = s.form(a)
+		}
+	})
+	return f, err
+}
+
+// buttonMenu shows items under btn and runs then with the choice: drawn by
+// the settings page in the new interface, a native popup menu otherwise.
+func (a *App) buttonMenu(btn *walk.PushButton, items []string, checked int, then func(int)) {
+	if Headless && a.setSess != nil {
+		a.setSess.menu = &setMenu{btn: btn, items: items, checked: checked, then: then}
+		return
+	}
+	then(platform.ShowPopupMenu(a.mw.Handle(), btn.Handle(), items, checked))
 }
 
 func (a *App) closeSettingsSession() {
@@ -509,7 +610,8 @@ func (a *App) UISettingsOpen() (SetForm, error) {
 // been enabled or disabled by it).
 func (a *App) UISettingsSet(id int, value string) (SetForm, error) {
 	var f SetForm
-	err := a.call(3*time.Second, func() {
+	// Long timeout: 开机自启动 may ask whether to restart as administrator.
+	err := a.call(10*time.Minute, func() {
 		s := a.setSess
 		if s == nil {
 			return
@@ -528,8 +630,14 @@ func (a *App) UISettingsSet(id int, value string) (SetForm, error) {
 			_ = w.SetCurrentIndex(idx)
 		case *walk.LineEdit:
 			_ = w.SetText(value)
+		case *walk.Slider:
+			if n, err := strconv.Atoi(value); err == nil {
+				w.SetValue(n)
+			}
 		}
-		f = s.form(a)
+		if a.setSess == s {
+			f = s.form(a)
+		}
 	})
 	return f, err
 }
@@ -555,7 +663,9 @@ func (a *App) UISettingsClick(id int) (SetForm, error) {
 			y := dr.Top + (pt.Y - br.Top) - (br.Bottom-br.Top)/2
 			win.SetWindowPos(s.dlg.Handle(), 0, x, y, 0, 0, win.SWP_NOSIZE|win.SWP_NOZORDER|win.SWP_NOACTIVATE)
 		}
-		b.WndProc(b.Handle(), win.WM_COMMAND, uintptr(win.BN_CLICKED)<<16, 0)
+		// lParam must be the button: walk treats HIWORD 0 (BN_CLICKED) with
+		// lParam 0 as a menu command and never raises Clicked.
+		b.WndProc(b.Handle(), win.WM_COMMAND, uintptr(win.BN_CLICKED)<<16, uintptr(b.Handle()))
 		if a.setSess == s {
 			f = s.form(a)
 		}

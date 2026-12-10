@@ -73,7 +73,11 @@ func (s *Svc) RemoteAction(action string, idx int, id string, x, y int) {
 	s.a.UIRemoteAction(action, idx, id, x, y)
 }
 func (s *Svc) RemoteArea(x, y, w, h int) { s.a.UIRemoteArea(x, y, w, h) }
-func (s *Svc) RemoteClose()              { s.a.UIRemoteAction("closeall", -1, "", -1, -1) }
+func (s *Svc) RemoteMenu(seq, idx int)   { s.a.UIRemoteMenu(seq, idx) }
+func (s *Svc) RemoteMenuHole(x, y, w, h int) {
+	s.a.UIRemoteMenuHole(x, y, w, h)
+}
+func (s *Svc) RemoteClose() { s.a.UIRemoteAction("closeall", -1, "", -1, -1) }
 
 // openRemote shows the session window, creating it the first time. Its
 // native handle goes to ui, which parents the picture views to it.
@@ -238,6 +242,10 @@ func (s *Svc) SettingsSet(id int, v string) (ui.SetForm, error) {
 	return s.a.UISettingsSet(id, v)
 }
 func (s *Svc) SettingsClick(id int) (ui.SetForm, error) { return s.a.UISettingsClick(id) }
+func (s *Svc) SettingsMenuPick(id, idx int) (ui.SetForm, error) {
+	return s.a.UISettingsMenuPick(id, idx)
+}
+func (s *Svc) SettingsMenu(idx int) (ui.SetForm, error) { return s.a.UISettingsMenu(idx) }
 
 // SettingsSave saves and closes the settings window when it worked.
 func (s *Svc) SettingsSave() (string, error) {
@@ -339,6 +347,7 @@ func Run(a *ui.App, done <-chan struct{}) error {
 		BackgroundColour: application.NewRGB(15, 21, 36),
 		InitialPosition:  application.WindowCentered,
 		URL:              "/",
+		Hidden:           ui.StartHidden,
 	})
 	main.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		e.Cancel()

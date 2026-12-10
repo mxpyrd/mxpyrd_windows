@@ -80,21 +80,22 @@ func (m *sessionManager) newPrivacyButton(tab *remoteTab, toolbar *walk.Composit
 				checked = 1
 			}
 		}
-		idx := m.showMenu(tab.privacyBtn, items, checked)
-		if idx < 0 || idx == checked {
-			return
-		}
-		switch items[idx] {
-		case privacyItemOn:
-			go client.SetPrivacy(true, false)
-			m.app.logf("已请求对方开启隐私屏")
-		case privacyItemBlock:
-			go client.SetPrivacy(true, true)
-			m.app.logf("已请求对方开启隐私屏并屏蔽对方本机键盘鼠标")
-		case privacyItemOff:
-			go client.SetPrivacy(false, false)
-			m.app.logf("已请求对方关闭隐私屏")
-		}
+		m.showMenu(tab.privacyBtn, items, checked, func(idx int) {
+			if idx < 0 || idx == checked {
+				return
+			}
+			switch items[idx] {
+			case privacyItemOn:
+				go client.SetPrivacy(true, false)
+				m.app.logf("已请求对方开启隐私屏")
+			case privacyItemBlock:
+				go client.SetPrivacy(true, true)
+				m.app.logf("已请求对方开启隐私屏并屏蔽对方本机键盘鼠标")
+			case privacyItemOff:
+				go client.SetPrivacy(false, false)
+				m.app.logf("已请求对方关闭隐私屏")
+			}
+		})
 	})
 }
 

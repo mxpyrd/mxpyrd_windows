@@ -33,8 +33,9 @@ const (
 )
 
 type hostVideo struct {
-	h  *Host
-	hs *hostSession
+	hdActive bool // 局域网高清模式 in effect for the current frame (v2.2)
+	h        *Host
+	hs       *hostSession
 
 	codec      byte  // negotiated codec, CodecJPEG while video is off
 	viewerCaps uint8 // what the viewer can decode, for the H.265 -> H.264 retry
@@ -290,6 +291,12 @@ func (v *hostVideo) encode(img *Image, forceKey bool, level int, ratio float64, 
 		w, h = img.Width, img.Height
 	}
 	target := videoBitrateKbps(w, h, level, ratio)
+	v.hdActive = false
+	if hd := int(v.hs.lanHDMbps.Load()); hd > 0 && isLANConn(v.hs.conn.raw) {
+		// v2.2 局域网高清模式: the viewer's bitrate is the target.
+		target = lanHDTarget(hd, ratio)
+		v.hdActive = true
+	}
 	if m := int(v.hs.maxKbps.Load()); m > 0 {
 		// The sound shares the cap (v1.19).
 		if a := int(v.hs.audioKbps.Load()); a > 0 {
@@ -517,8 +524,12 @@ func (v *hostVideo) encoderKbps(kbps, fps int) int {
 	}
 	boost = v.rateBoost
 	k := int(float64(kbps)*boost + 0.5)
-	if k > videoMaxKbps {
-		k = videoMaxKbps
+	ceil := videoMaxKbps
+	if v.hdActive {
+		ceil = videoMaxKbpsHD
+	}
+	if k > ceil {
+		k = ceil
 	}
 	return k
 }

@@ -34,7 +34,15 @@ html,body{background:#000}
 .rs{display:flex;align-items:center;gap:14px;padding:0 12px;border-top:1px solid rgba(255,255,255,.04);color:var(--mute);font-size:11.5px;min-width:0}
 .rs .st{display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .rs .st span{overflow:hidden;text-overflow:ellipsis}
+.rs .st{cursor:pointer}
 .rs .sp{flex:1}
+.rmenu{position:fixed;z-index:100;min-width:120px;max-height:70vh;overflow-y:auto;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;padding:4px;box-shadow:0 14px 32px rgba(0,0,0,.5);font-size:12.5px}
+.rmenu .mi{display:flex;align-items:center;gap:8px;padding:7px 14px 7px 10px;border-radius:6px;color:var(--sub);white-space:nowrap;cursor:default}
+.rmenu .mi i{flex:none;width:14px;font-style:normal;color:var(--blue);text-align:center}
+.rmenu .mi:hover{background:rgba(90,169,245,.14);color:var(--text)}
+.rmenu .mi.on{color:var(--text)}
+.rmenu::-webkit-scrollbar{width:8px}.rmenu::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
+.rb.open{background:rgba(90,169,245,.16);color:var(--text);border-color:var(--blue)}
 .rs .enc{flex:none}
 </style></head><body><div class="rw" id="app">
 <div class="rt"><img src="icon.png" alt=""><div class="tabs" id="tabs"></div><span class="sp"></span>
@@ -69,23 +77,51 @@ function renderBar(){let h='<div class="rgrp" id="grp">',tail='';(st.buttons||[]
  if(b.id==='disconnect'){h=h.slice(0,h.length-one.length);tail=one;return}
  if(SEP_AFTER[b.id])h+='<span class="rsep"></span>'});
  h+='</div>'+tail;
- if(h!==lastBar){const sl=$('grp')?$('grp').scrollLeft:0;$('bar').innerHTML=h;lastBar=h;$('grp').scrollLeft=sl}}
+ if(h!==lastBar){const sl=$('grp')?$('grp').scrollLeft:0;$('bar').innerHTML=h;lastBar=h;$('grp').scrollLeft=sl;if(menuEl){const bb=document.querySelector(`button.rb[data-id="${menuBtn}"]`);if(bb)bb.classList.add('open')}}}
 $('bar').addEventListener('wheel',e=>{const g=$('grp');if(g&&g.scrollWidth>g.clientWidth){g.scrollLeft+=e.deltaY||e.deltaX;e.preventDefault()}},{passive:false});
-$('bar').addEventListener('click',e=>{const b=e.target.closest('button.rb');if(!b||b.disabled)return;
+$('bar').addEventListener('click',async e=>{const b=e.target.closest('button.rb');if(!b||b.disabled)return;
+ if(menuEl){const same=menuBtn===b.dataset.id;const p=closeMenu(-1);if(same)return;await p}
+ menuBtn=b.dataset.id;
  const d=devicePixelRatio||1,r=b.getBoundingClientRect();let x=-1,y=-1;
  if(b.dataset.menu==='1'){x=Math.round((r.left+r.width/2)*d);y=Math.round((r.bottom+2)*d)}
- C('RemoteAction','btn',-1,b.dataset.id,x,y).then(()=>setTimeout(poll,120))});
-function render(){if(!st)return;renderTabs();renderBar();
+ C('RemoteAction','btn',-1,b.dataset.id,x,y);if(b.dataset.menu==='1'){setTimeout(poll,40);setTimeout(poll,150)}else setTimeout(poll,120)});
+// v2.2 test4: the toolbar menu is drawn here (see menu_html_windows.go).
+let menuEl=null,menuSeq=0,menuDone=0,menuBtn='';
+function openMenu(m){closeMenuEl();menuSeq=m.seq;const d=devicePixelRatio||1;
+ const el=document.createElement('div');el.className='rmenu';
+ el.innerHTML=m.items.map((t,i)=>`<div class="mi${i===m.checked?' on':''}" data-i="${i}"><i>${i===m.checked?'✓':''}</i>${esc(String(t).trim())}</div>`).join('');
+ document.body.appendChild(el);const w=el.offsetWidth,h=el.offsetHeight;
+ let l=Math.round(m.x/d-w/2),t=Math.round(m.y/d);l=Math.max(4,Math.min(innerWidth-w-4,l));if(t+h>innerHeight-4)t=Math.max(4,innerHeight-h-4);
+ el.style.left=l+'px';el.style.top=t+'px';menuEl=el;
+ const bb=document.querySelector(`button.rb[data-id="${menuBtn}"]`);if(bb)bb.classList.add('open');
+ el.addEventListener('click',e=>{const it=e.target.closest('.mi');if(it)closeMenu(+it.dataset.i)});
+ C('RemoteMenuHole',Math.floor(l*d)-1,Math.floor(t*d)-1,Math.ceil(w*d)+2,Math.ceil(h*d)+2)}
+function closeMenuEl(){if(menuEl){menuEl.remove();menuEl=null}document.querySelectorAll('button.rb.open').forEach(x=>x.classList.remove('open'))}
+function closeMenu(idx){if(!menuSeq||menuDone===menuSeq){closeMenuEl();return Promise.resolve()}menuDone=menuSeq;closeMenuEl();return C('RemoteMenu',menuSeq,idx).then(()=>{setTimeout(poll,60)})}
+function syncMenu(){const m=st&&st.menu;if(m&&m.seq>menuDone&&m.seq!==(menuEl?menuSeq:-1))openMenu(m);else if(!m&&menuEl)closeMenuEl()}
+document.addEventListener('mousedown',e=>{if(menuEl&&!e.target.closest('.rmenu')&&!e.target.closest('button.rb'))closeMenu(-1)},true);
+document.addEventListener('keydown',e=>{if(menuEl&&e.key==='Escape'){e.preventDefault();closeMenu(-1)}});
+window.addEventListener('blur',()=>{if(menuEl)closeMenu(-1)});
+function render(){if(!st)return;renderTabs();renderBar();syncMenu();
  const nt=Date.now()<ntcUntil;
- $('stxt').textContent=nt?ntcText:(st.status||(st.open?'':'没有会话'));$('stxt').style.color=nt?'#f0b44c':'';$('st').title=nt?ntcText:(st.statusTip||st.status||'');
- $('sdot').className='dt '+(nt?'busy':(st.state||'idle'));
+ // v2.2: touch the status bar only when it changed, and not while the
+ // pointer is on it, so its tooltip stays open and a click hits it.
+ const cp=Date.now()<copiedUntil;
+ const txt=cp?'已复制状态信息到剪贴板':(nt?ntcText:(st.status||(st.open?'':'没有会话')));
+ const tip=nt?ntcText:((st.statusTip||st.status||'')+(st.open?'\n\n（左键单击复制以上信息）':''));
+ const dot='dt '+(nt||cp?'busy':(st.state||'idle'));
+ if(!stHover||cp||$('stxt').dataset.cp==='1'){$('stxt').dataset.cp=cp?'1':'0';if($('stxt').textContent!==txt)$('stxt').textContent=txt;const col=nt?'#f0b44c':(cp?'#7fd18b':'');if($('stxt').style.color!==col)$('stxt').style.color=col;
+  if($('st').title!==tip)$('st').title=tip;if($('sdot').className!==dot)$('sdot').className=dot}
  const a=(st.tabs||[]).find(t=>t.active);document.title=a?('远程会话 - '+a.title):'远程会话'}
 let lastArea='';
 function area(force){const d=devicePixelRatio||1,r=$('vid').getBoundingClientRect();
  const v=[Math.round(r.left*d),Math.round(r.top*d),Math.round(r.width*d),Math.round(r.height*d)];const k=v.join(',');
  if(force||k!==lastArea){lastArea=k;C('RemoteArea',...v)}}
 async function poll(){const r=await C('RemoteState');if(r){st=r;render();notice(r.notice)}area(true)} 
-let ntcSeen=-1,ntcUntil=0,ntcText='';
+let ntcSeen=-1,ntcUntil=0,ntcText='',stHover=false,copiedUntil=0;
+$('st').addEventListener('mouseenter',()=>{stHover=true});
+$('st').addEventListener('mouseleave',()=>{stHover=false;render()});
+$('st').addEventListener('click',()=>{if(!st||!st.open)return;C('RemoteAction','copystatus',-1,'',-1,-1);copiedUntil=Date.now()+1500;render();setTimeout(render,1600)});
 // The middle of this window is the native picture, which covers any HTML
 // dialog, so a message shows in the status bar for a while instead.
 function notice(n){if(!n)return;if(ntcSeen<0){ntcSeen=n.seq;return}if(n.seq<=ntcSeen)return;ntcSeen=n.seq;
