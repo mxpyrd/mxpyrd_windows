@@ -67,6 +67,11 @@ func RelaunchElevated(dropHost bool, extra ...string) error {
 		if strings.HasPrefix(strings.TrimLeft(s, "-"), "wait-pid=") {
 			continue
 		}
+		// One-off switches of this run: the new copy is started by the user
+		// (shown, not hidden) and gets its own -set-autostart.
+		if t := strings.TrimLeft(s, "-"); t == "autostart" || strings.HasPrefix(t, "set-autostart=") || strings.HasPrefix(t, "autostart-sid=") {
+			continue
+		}
 		args = append(args, syscall.EscapeArg(s))
 	}
 	args = append(args, extra...)

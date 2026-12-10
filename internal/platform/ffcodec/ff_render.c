@@ -309,6 +309,15 @@ int ff_render_frame(FFRender *r, AVFrame *f) {
     return rc;
 }
 
+void ff_render_forget(FFRender *r, AVBufferRef *frames) {
+    if (!r || !frames || !r->hw) return;
+    r_lock(r);
+    if (r->last && r->last->hw_frames_ctx && r->last->hw_frames_ctx->data == frames->data) {
+        av_frame_unref(r->last);
+    }
+    r_unlock(r);
+}
+
 /* The window's picture area changed size (UI thread): resize the swap chain
  * and draw the newest picture again at once. */
 void ff_render_resize(FFRender *r, int w, int h) {

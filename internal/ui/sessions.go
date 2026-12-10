@@ -246,6 +246,9 @@ func (m *sessionManager) disconnectAll() {
 // one is created by the next connection.
 func (m *sessionManager) closeWindow() {
 	m.disconnectAll()
+	for _, t := range m.pages {
+		t.screen.closeGPU()
+	}
 	if m.hook != nil {
 		m.hook.SetTarget(0)
 	}
@@ -266,6 +269,7 @@ func (m *sessionManager) closeWindow() {
 // queued, because walk can panic disposing a page with a layout pending.
 func (m *sessionManager) destroyPage(t *remoteTab) {
 	if t.screen != nil {
+		t.screen.closeGPU()
 		t.screen.releaseBack()
 	}
 	page := t.page
@@ -471,6 +475,7 @@ func (m *sessionManager) newTab(addr string) *remoteTab {
 	tab.kbpsBtn.SetVisible(false)
 	tab.kbpsBtn.SetToolTipText("码率上限：自动 = 按分辨率和画质自动定，网络差时自动往下调；选一个值则不超过它（网络差时仍会往下调）。选择会记住，作为以后连接的默认值")
 	tab.maxKbps = m.defaultMaxKbps()
+	tab.lanHD = m.app.lanHDMbps
 	tab.updateKbpsText()
 	tab.onKbps = attachClick(tab.kbpsBtn, func() {
 		cur := -1
@@ -876,6 +881,7 @@ type remoteTab struct {
 	fps          int
 	resIndex     int
 	maxKbps      int
+	lanHD        int // 局域网高清模式 Mbps when the tab opened (v2.2)
 
 	statsStop chan struct{}
 }
@@ -980,6 +986,7 @@ func (t *remoteTab) streamSettings() session.StreamSettings {
 	}
 	s.FPS = t.fps
 	s.MaxKbps = t.maxKbps
+	s.LanHDMbps = t.lanHD
 	return s
 }
 
@@ -1209,6 +1216,12 @@ func (t *remoteTab) startStats(client *session.Client) {
 							line = al + " · " + line
 						}
 					}
+					if hl, ht := lanHDNote(t.lanHD, stats); ht != "" {
+						tip += "\n" + ht
+						if hl != "" {
+							line = hl + " · " + line
+						}
+					}
 					if f, ok := client.HostFeatures(); ok {
 						t.lockAvail = f&session.FeatureLock != 0
 						t.setMobile(f&session.FeatureMobile != 0)
@@ -1377,4 +1390,23 @@ func (t *remoteTab) sendNavKey(vk uint16, extended bool) {
 	}
 	client.SendKey(session.KeyEvent{Down: true, VK: vk, Extended: extended})
 	client.SendKey(session.KeyEvent{Down: false, VK: vk, Extended: extended})
+}
+
+// lanHDNote says whether 局域网高清模式 is in effect: a short part for the
+// status line (only when it is) and a line for the status tooltip.
+func lanHDNote(want int, st session.Stats) (line, tip string) {
+	if want <= 0 {
+		return "", ""
+	}
+	if !st.HasHost {
+		return "", "局域网高清模式：等待对方回报"
+	}
+	h := st.Host
+	switch {
+	case h.HD > 0:
+		return fmt.Sprintf("高清 %d M", h.HD), fmt.Sprintf("局域网高清模式：已生效（目标 %d Mbps，被控端当前编码码率 %d kbps，网络跟不上时会自动下调）", h.HD, h.Kbps)
+	case h.HDNo > 0:
+		return "", fmt.Sprintf("局域网高清模式：未生效（%d Mbps；只在用 IP 直连局域网且用视频编码时生效，P2P / 中转 / JPEG 不生效）", h.HDNo)
+	}
+	return "", "局域网高清模式：未生效（对方版本不支持，需要新界面 v2.2 / 经典界面 v1.31 及以上）"
 }

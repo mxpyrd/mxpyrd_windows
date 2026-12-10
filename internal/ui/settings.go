@@ -4,6 +4,7 @@ package ui
 
 import (
 	"fmt"
+	"mxpyrd/internal/session"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,6 +52,7 @@ type settingsForm struct {
 	codec      *walk.ComboBox
 	udp        *walk.CheckBox
 	auto       *walk.CheckBox
+	autorun    *walk.CheckBox
 	accept     *walk.CheckBox
 	audio      *walk.CheckBox
 	mute       *walk.CheckBox
@@ -64,12 +66,19 @@ type settingsForm struct {
 	p2pWait    *walk.ComboBox
 	p2pChoices []int
 	hwDec      *walk.CheckBox
+	lanHD      *walk.Slider // 局域网高清模式 (v2.2)
+	lanHDText  *walk.Label
 	gpuEnc     *walk.CheckBox
 	recDir     *walk.LineEdit
 	srvKey     *walk.LineEdit
 	logDays    *walk.LineEdit
 	logMB      *walk.LineEdit
 	errText    *walk.Label
+
+	// autorunWas: the state when the form opened; autorunBusy guards the
+	// check box while it is flipped back; autorunPending: the change is left
+	// to the elevated copy (no administrator rights here).
+	autorunWas, autorunBusy, autorunPending bool
 }
 
 // openSettings shows everything the main window no longer does. Changes are
@@ -272,7 +281,13 @@ func (a *App) openSettings() {
 		autoStart = v
 	}
 	check("打开程序即可被连接", autoStart, &f.auto)
+	f.autorunWas = autorunEnabled()
+	check("开机自启动（登录界面可远程解锁，登录后在托盘运行）", f.autorunWas, &f.autorun)
 	flush(gc, gg, &gr)
+	if f.autorun != nil {
+		f.autorun.SetToolTipText("同时开启两件事：安装系统服务（开机即运行，停在登录界面也能远程解锁登录），并在登录 Windows 后以管理员权限把本程序启动到托盘（不弹 UAC、不弹主窗口）。访问密码会固定为当前密码。开启或关闭需要管理员权限，没有时会提示以管理员身份重新启动。")
+		f.autorun.CheckedChanged().Attach(func() { a.autorunToggled(f) })
+	}
 	svcRow := hrow(genPage)
 	_ = svcRow.Layout().SetMargins(walk.Margins{HNear: 8})
 	svcLabel, _ := walk.NewLabel(svcRow)
@@ -506,6 +521,24 @@ func (a *App) openSettings() {
 		check("控制别人时用显卡解码和绘制（硬件加速）", a.hwDecode, &f.hwDec)
 		flush(hc, hg, &hr)
 		f.hwDec.SetToolTipText("用显卡（D3D11VA）解码 H.264 / H.265 / AV1，并由显卡直接画到窗口上，省 CPU；个别显卡驱动可能花屏，打不开或出错时自动改用软件。真彩画面多数显卡解不了，会自动用软件。下次连接生效")
+		hdc, hdg := grid(avPage)
+		hdIdx := 0
+		for i, v := range session.LanHDSteps {
+			if v == a.lanHDMbps {
+				hdIdx = i
+			}
+		}
+		hdBox := hrow(hdc)
+		f.lanHD, _ = walk.NewSliderWithOrientation(hdBox, walk.Horizontal)
+		f.lanHD.SetRange(0, len(session.LanHDSteps)-1)
+		f.lanHD.SetValue(hdIdx)
+		f.lanHDText, _ = walk.NewLabel(hdBox)
+		_ = f.lanHDText.SetMinMaxSize(walk.Size{Width: 70}, walk.Size{Width: 70})
+		f.lanHDText.SetText(lanHDLabel(hdIdx))
+		f.lanHD.ValueChanged().Attach(func() { f.lanHDText.SetText(lanHDLabel(f.lanHD.Value())) })
+		sliderLabels[f.lanHD] = lanHDLabel
+		row(hdc, hdg, 0, "局域网高清模式：", hdBox, 2)
+		f.lanHD.SetToolTipText("只在用 IP 直连局域网时生效（P2P、中转不变）：被控端按这里选的码率编码，不再按分辨率自动算。画面动起来更清楚（滚动、视频），代价是带宽占用高、关键帧更大（Wi-Fi 下可能卡一下）、没有显卡时被控端 CPU 更高、本机解码更费 CPU、录屏文件更大。网络跟不上时仍会自动往下调。需要对方也是新版本，下次连接生效")
 	}
 	section(avPage, "声音")
 	ac, ag := grid(avPage)
@@ -774,6 +807,12 @@ func (a *App) applySettings(f *settingsForm) string {
 		a.hwDecode = f.hwDec.Checked()
 		set("client", "hw_decode", strconv.FormatBool(a.hwDecode))
 		platform.SetHardwareDecode(a.hwDecode)
+		if f.lanHD != nil {
+			if i := f.lanHD.Value(); i >= 0 && i < len(session.LanHDSteps) {
+				a.lanHDMbps = session.LanHDSteps[i]
+			}
+			set("client", "lan_hd_mbps", strconv.Itoa(a.lanHDMbps))
+		}
 		if a.sessions != nil {
 			a.sessions.setClipboardEnabled(a.clientClip)
 		}
@@ -797,7 +836,28 @@ func (a *App) applySettings(f *settingsForm) string {
 	} else {
 		a.refreshHostView()
 	}
+	// Last, so the service is installed with the settings just saved.
+	if on := f.autorun.Checked(); on != f.autorunWas && !f.autorunPending {
+		// After the dialog has closed: installing the service takes a few
+		// seconds, and changing the dialog's controls inside its 确定 click
+		// and then closing it crashes walk (layout after dispose, 18:15
+		// report "send on closed channel").
+		a.mw.Synchronize(func() { a.applyAutorunSetting(on) })
+	}
 	return ""
+}
+
+// applyAutorunSetting applies the 开机自启动 box (administrator).
+func (a *App) applyAutorunSetting(on bool) {
+	{
+		if err := a.setAutorun(on); err != nil {
+			a.logf("设置开机自启动失败：%v", err)
+		} else if on {
+			a.logf("已开启开机自启动：系统服务开机运行（登录界面可远程解锁），登录后程序以管理员权限在托盘运行")
+		} else {
+			a.logf("已关闭开机自启动（系统服务已卸载，登录启动项已删除）")
+		}
+	}
 }
 
 // captureKey is the capture backend as a config value.
@@ -851,3 +911,14 @@ func applyFontTree(c walk.Container, font *walk.Font) {
 }
 
 var _ = transport.ModeLAN
+
+// lanHDLabel is the text beside the 局域网高清模式 slider for stop i.
+func lanHDLabel(i int) string {
+	if i <= 0 || i >= len(session.LanHDSteps) {
+		return "关"
+	}
+	return strconv.Itoa(session.LanHDSteps[i]) + " Mbps"
+}
+
+// sliderLabels gives the new settings page the text of each slider stop.
+var sliderLabels = map[*walk.Slider]func(int) string{}

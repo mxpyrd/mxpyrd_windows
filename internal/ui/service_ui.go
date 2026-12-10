@@ -114,25 +114,10 @@ func (a *App) chooseServiceAction(btn *walk.PushButton) {
 // (the service has no window, so the password must be fixed) and starts the
 // elevated installer.
 func (a *App) installServiceFromUI() {
-	pwd := a.hostPwd
-	if len(pwd) < 6 {
-		a.setHostStatus("访问密码至少 6 位", colorErr)
+	if e := a.serviceSettingsError(); e != "" {
+		a.setHostStatus(e, colorErr)
+		a.logf("无法安装系统服务：%s", e)
 		return
-	}
-	port := strings.TrimSpace(a.hostPort)
-	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-		a.setHostStatus("端口无效", colorErr)
-		return
-	}
-	if a.fileCfg == nil || a.fileCfg.path == "" {
-		a.logf("找不到配置文件，无法安装系统服务")
-		return
-	}
-	if a.publicEnabled() {
-		if _, err := a.transportConfig(); err != nil {
-			a.setHostStatus(err.Error(), colorErr)
-			return
-		}
 	}
 
 	msg := "安装后，本机开机即以系统权限运行被控端（不需要登录），锁屏、UAC 和登录界面也能远程查看和操作。\n\n" +
@@ -142,31 +127,8 @@ func (a *App) installServiceFromUI() {
 		return
 	}
 
-	if a.tempActive {
-		a.logf("先关闭临时系统服务，改为安装正式系统服务")
-		a.stopTempService(false)
-	}
-	if a.hostRunning {
-		a.logf("先停止界面里的被控端，避免与系统服务占用同一端口/ID")
-		a.stopHost()
-	}
-
-	set := func(key, value string) {
-		if err := a.fileCfg.set("host", key, value); err != nil {
-			a.logf("写入配置 [host] %s 失败：%v", key, err)
-		}
-	}
-	set("auto_password", "false")
-	set("password", pwd)
-	set("port", port)
-	set("allow_control", strconv.FormatBool(a.allowControl))
-	set("allow_clipboard", strconv.FormatBool(a.allowClip))
-	set("allow_audio", strconv.FormatBool(a.allowAudio))
-	set("mute_local", strconv.FormatBool(a.muteLocal))
-	a.saveNetwork()
-	a.fixedPwd = true
-	a.autoPwd = false
-	a.refreshHostView()
+	a.stopForService()
+	a.writeServiceSettings()
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -226,4 +188,59 @@ func openPath(path string) error {
 	verb, _ := windows.UTF16PtrFromString("open")
 	p, _ := windows.UTF16PtrFromString(path)
 	return windows.ShellExecute(0, verb, p, nil, nil, windows.SW_SHOWNORMAL)
+}
+
+// serviceSettingsError checks what the system service needs (it has no
+// window, so the password must be fixed). It returns "" when installable.
+func (a *App) serviceSettingsError() string {
+	if len(a.hostPwd) < 6 {
+		return "访问密码至少 6 位"
+	}
+	port := strings.TrimSpace(a.hostPort)
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return "端口无效"
+	}
+	if a.fileCfg == nil || a.fileCfg.path == "" {
+		return "找不到配置文件"
+	}
+	if a.publicEnabled() {
+		if _, err := a.transportConfig(); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
+}
+
+// stopForService ends the temporary service and the window's host so the
+// system service gets the port and ID.
+func (a *App) stopForService() {
+	if a.tempActive {
+		a.logf("先关闭临时系统服务，改为安装正式系统服务")
+		a.stopTempService(false)
+	}
+	if a.hostRunning {
+		a.logf("先停止界面里的被控端，避免与系统服务占用同一端口/ID")
+		a.stopHost()
+	}
+}
+
+// writeServiceSettings saves the host settings the service reads, with the
+// current password fixed.
+func (a *App) writeServiceSettings() {
+	set := func(key, value string) {
+		if err := a.fileCfg.set("host", key, value); err != nil {
+			a.logf("写入配置 [host] %s 失败：%v", key, err)
+		}
+	}
+	set("auto_password", "false")
+	set("password", a.hostPwd)
+	set("port", strings.TrimSpace(a.hostPort))
+	set("allow_control", strconv.FormatBool(a.allowControl))
+	set("allow_clipboard", strconv.FormatBool(a.allowClip))
+	set("allow_audio", strconv.FormatBool(a.allowAudio))
+	set("mute_local", strconv.FormatBool(a.muteLocal))
+	a.saveNetwork()
+	a.fixedPwd = true
+	a.autoPwd = false
+	a.refreshHostView()
 }

@@ -58,6 +58,14 @@ type Options struct {
 	// standard input, and the agent exits when any of WatchPIDs exits.
 	SettingsStdin bool
 	WatchPIDs     []uint32
+
+	// Autostart: started by the 开机自启动 Run entry (-autostart). The main
+	// window stays hidden (tray only) and no UAC prompt is raised.
+	Autostart bool
+	// SetAutostart ("on"/"off") and AutostartSID: the change the settings
+	// asked for before restarting as administrator, and for which user.
+	SetAutostart string
+	AutostartSID string
 }
 
 // App owns the main window and the session lifecycle.
@@ -68,8 +76,14 @@ type Options struct {
 // else (server, pairing token, port, capture, codec, service) lives in the
 // settings dialog, and the log in its own window.
 type App struct {
-	mw      *walk.MainWindow
-	version string
+	// tray is the notification-area icon; shownOnce: the main window was
+	// shown (centred) at least once.
+	tray      *walk.NotifyIcon
+	shownOnce bool
+	// autorunSID: the user the sign-in task is for (-autostart-sid).
+	autorunSID string
+	mw         *walk.MainWindow
+	version    string
 
 	// Host card.
 	idCaption   *walk.Label
@@ -139,6 +153,7 @@ type App struct {
 	recAudio    bool   // [client] record_audio
 	recDir      string // [client] record_dir
 	hwDecode    bool   // [client] hw_decode (v1.27, default off)
+	lanHDMbps   int    // [client] lan_hd_mbps 局域网高清模式 (v2.2, 0 = off)
 	gpuEncode   bool   // [host] gpu_encode (v1.28, default off)
 	peerPort    string // default port for a LAN peer typed without one
 
@@ -243,6 +258,12 @@ func New(opts Options) (*App, error) {
 		}
 	}
 	a.applyConfig(opts)
+	a.autorunSID = opts.AutostartSID
+	if opts.SetAutostart != "" {
+		a.applyAutostartRequest(opts.SetAutostart)
+	} else {
+		a.refreshAutorun()
+	}
 
 	mw.Closing().Attach(func(canceled *bool, reason walk.CloseReason) {
 		a.shutdown()
@@ -268,8 +289,12 @@ func New(opts Options) (*App, error) {
 		a.logf("密码策略：每次启动随机生成")
 	}
 
-	centerOnScreen(a.mw)
-	a.mw.Show()
+	a.initTray()
+	if opts.Autostart {
+		a.logf("开机自启动：已在后台运行（托盘）")
+	} else {
+		a.showMainWindow()
+	}
 
 	svcState := service.Query()
 	if !svcState.Installed {
@@ -304,6 +329,14 @@ func New(opts Options) (*App, error) {
 	// ([host] auto_start, default true).
 	if !svcState.Installed && autoStart && a.wantsTempService() {
 		switch {
+		case opts.Autostart && !platform.SelfElevated():
+			// No UAC prompt right after sign-in (test1's Run entry starts
+			// with normal rights; the sign-in task starts as administrator
+			// and needs no prompt); the permanent service is
+			// the way to reach the lock / sign-in screen.
+			a.tempNote = "开机自启动时不弹 UAC，本次未开启临时系统服务（锁屏 / UAC 界面无法远程查看；需要时请安装系统服务）"
+			a.logf("%s", a.tempNote)
+			a.refreshHostView()
 		case a.requireAccept:
 			a.tempNote = "已开启「每次连接需本机点击接受」，本次未开启临时系统服务（锁屏 / UAC 界面无法远程查看）"
 			a.logf("%s", a.tempNote)
@@ -914,6 +947,15 @@ func (a *App) applyConfig(opts Options) {
 		a.hwDecode = v
 	}
 	platform.SetHardwareDecode(a.hwDecode)
+	a.lanHDMbps = 0
+	if v, ok := a.fileCfg.str("client", "lan_hd_mbps"); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
+			if n > 255 {
+				n = 255
+			}
+			a.lanHDMbps = n
+		}
+	}
 	a.gpuEncode = false
 	if v, ok := a.fileCfg.boolean("host", "gpu_encode"); ok {
 		a.gpuEncode = v
@@ -1709,6 +1751,7 @@ func (a *App) shutdown() {
 	a.stopHostQuiet()
 	a.shutdownTempService()
 	a.stopRecentTimer()
+	a.disposeTray()
 	a.saveConfig()
 	a.saveNetwork()
 	a.closeLogWindow()

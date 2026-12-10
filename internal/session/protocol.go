@@ -93,6 +93,10 @@ type StreamSettings struct {
 	// MaxKbps caps the video bitrate the host picks (0 = automatic).
 	// Sent in bytes 5-6; older hosts ignore it, older viewers send 0.
 	MaxKbps int
+	// LanHDMbps is the viewer's 「局域网高清模式」 (0 = off): on a plain LAN
+	// connection the host encodes at this bitrate instead of the
+	// resolution table. Sent in byte 7 (v2.2 / v1.31); older hosts ignore it.
+	LanHDMbps int
 }
 
 // PresetSettings returns the default stream settings for a quality level
@@ -109,7 +113,7 @@ func PresetSettings(level int) StreamSettings {
 }
 
 func encodeStreamSettings(s StreamSettings) []byte {
-	buf := make([]byte, 7)
+	buf := make([]byte, 8)
 	binary.BigEndian.PutUint16(buf[0:], uint16(s.MaxWidth))
 	buf[2] = byte(s.Quality)
 	buf[3] = byte(s.FPS)
@@ -121,6 +125,13 @@ func encodeStreamSettings(s StreamSettings) []byte {
 		k = 65535
 	}
 	binary.BigEndian.PutUint16(buf[5:], uint16(k))
+	hd := s.LanHDMbps
+	if hd < 0 {
+		hd = 0
+	} else if hd > 255 {
+		hd = 255
+	}
+	buf[7] = byte(hd)
 	return buf
 }
 
@@ -135,6 +146,9 @@ func decodeStreamSettings(payload []byte) (StreamSettings, error) {
 	}
 	if len(payload) >= 7 {
 		s.MaxKbps = int(binary.BigEndian.Uint16(payload[5:]))
+	}
+	if len(payload) >= 8 {
+		s.LanHDMbps = int(payload[7])
 	}
 	if s.MaxWidth != 0 && s.MaxWidth < 320 {
 		return StreamSettings{}, ErrProtocol

@@ -132,12 +132,20 @@ func newScreenView(parent walk.Container) (*screenView, error) {
 	return v, nil
 }
 
-// Dispose releases the offscreen buffer in addition to the widget resources.
-func (v *screenView) Dispose() {
-	if v.gpu != nil {
+// closeGPU closes the graphics-card drawing (UI thread). walk disposes the
+// embedded CustomWidget, never this Dispose, so the session manager calls
+// it itself when a tab or the window goes away (v2.1.1: the renderer's D3D11
+// device, swap chain and the decoder frame pool it held were leaked).
+func (v *screenView) closeGPU() {
+	if v != nil && v.gpu != nil {
 		v.gpu.Close()
 		v.gpu = nil
 	}
+}
+
+// Dispose releases the offscreen buffer in addition to the widget resources.
+func (v *screenView) Dispose() {
+	v.closeGPU()
 	v.mu.Lock()
 	v.releaseBack()
 	if v.bannerBrush != nil {

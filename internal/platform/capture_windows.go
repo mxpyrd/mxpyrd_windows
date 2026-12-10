@@ -99,6 +99,13 @@ func (c *Capturer) SetPathCallback(f func(string)) {
 // notePath records the capture path used for one frame and reports a change.
 // The callback is invoked without holding the lock: it logs, which marshals
 // onto the UI thread.
+// CapturePath is the capture path that produced the last frame.
+func (c *Capturer) CapturePath() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lastPath
+}
+
 func (c *Capturer) notePath(name string) {
 	c.mu.Lock()
 	changed := c.lastPath != name

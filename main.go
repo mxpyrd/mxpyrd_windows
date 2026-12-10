@@ -69,6 +69,9 @@ func main() {
 	settingsPath := flag.String("settings", "", "内部使用：临时系统服务设置文件")
 	resultPath := flag.String("result", "", "内部使用：临时系统服务创建结果文件")
 	settingsStdin := flag.Bool("settings-stdin", false, "内部使用：被控端设置从标准输入读取（临时系统服务）")
+	autostart := flag.Bool("autostart", false, "开机自启动使用：启动后不弹主窗口，只在托盘运行")
+	setAutostart := flag.String("set-autostart", "", "内部使用：以管理员身份重新启动后开启(on)或关闭(off)开机自启动")
+	autostartSID := flag.String("autostart-sid", "", "内部使用：开机自启动所属用户")
 	watchPid := flag.String("watch-pid", "", "内部使用：这些进程退出时被控端随之退出")
 	flag.Parse()
 
@@ -76,7 +79,7 @@ func main() {
 
 	if *waitPid > 0 {
 		platform.WaitProcessExit(*waitPid, 10*time.Second)
-	} else if !internal && !platform.SelfElevated() && ui.WantsAdmin(*configPath) {
+	} else if !internal && !*autostart && !platform.SelfElevated() && ui.WantsAdmin(*configPath) {
 		// [host] run_as_admin = true: come back through UAC. If the user
 		// declines, keep running with normal rights.
 		if ui.RelaunchElevated(false) == nil {
@@ -141,20 +144,23 @@ func main() {
 	walk.App().SetProductName("墨雪飘影远程")
 
 	app, err := ui.New(ui.Options{
-		Version:     version,
-		AutoHost:    *autoHost,
-		Port:        *port,
-		Password:    *password,
-		PeerIP:      *peer,
-		ConfigPath:  *configPath,
-		Capture:     *capture,
-		Codec:       *codec,
-		Network:     *network,
-		Server:      *server,
-		Room:        *room,
-		Token:       *token,
-		STUN:        *stunServers,
-		PrevCrashes: prevCrashes,
+		Version:      version,
+		AutoHost:     *autoHost,
+		Port:         *port,
+		Password:     *password,
+		PeerIP:       *peer,
+		ConfigPath:   *configPath,
+		Capture:      *capture,
+		Codec:        *codec,
+		Network:      *network,
+		Server:       *server,
+		Room:         *room,
+		Token:        *token,
+		STUN:         *stunServers,
+		PrevCrashes:  prevCrashes,
+		Autostart:    *autostart,
+		SetAutostart: *setAutostart,
+		AutostartSID: *autostartSID,
 	})
 	if err != nil {
 		walk.MsgBox(nil, "启动失败", err.Error(), walk.MsgBoxIconError)
